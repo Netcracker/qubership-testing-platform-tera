@@ -1,6 +1,5 @@
-# Pylint must agree with Black, ruff format, and flake8, which use 120 columns here (see .python-black). Pylint would
-# otherwise keep its default of 100 and report a line that the formatters keep joined. The two other settings are
-# those of the super-linter template, which this file replaces.
+# Pylint must agree with ruff format and flake8, which use 120 columns here. Pylint would
+# otherwise keep its default of 100 and report a line that the formatters keep joined.
 [MASTER]
 jobs=0
 
@@ -8,4 +7,21 @@ jobs=0
 max-line-length=120
 
 [MESSAGES CONTROL]
-disable=import-error
+# The docstring rules would add ~220 boilerplate docstrings, mostly over the test helpers;
+# protected-access reports the tests of Python Core, which exercise private methods by
+# design; the complexity limits report the deliberate size of the workflow engine
+# (src/core/workflow.py is ~3000 lines by design) rather than a defect. Everything else is
+# fixed instead of disabled.
+# mypy requires an explicit `return None` on the null-resolver stubs that declare a non-None
+# return type, so the pylint rule is off; ruff's PLR1711 keeps watching the rest.
+disable=import-error,missing-function-docstring,missing-class-docstring,missing-module-docstring,protected-access,too-few-public-methods,too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-return-statements,too-many-statements,too-many-lines,too-many-instance-attributes,too-many-boolean-expressions,too-many-public-methods,useless-return
+
+[SIMILARITIES]
+# The workflow phases repeat the same commit-and-checkpoint shape, and the source adapters
+# repeat the same fetch-and-snapshot shape. Report a block of similar lines only when it is
+# long enough to be worth sharing.
+min-similarity-lines=10
+ignore-comments=yes
+ignore-docstrings=yes
+ignore-imports=yes
+ignore-signatures=yes
