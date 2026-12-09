@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "step-result.schema.json",
+  "title": "TERA Step Result",
+  "description": "Схема файла steps/step-XXX.json и элемента tests[].workflow.steps[] / orchestration.steps[] в analysis-context.json. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный LLM и провалидированный Core согласно D1 §9/§13 и D2 §14.1/§14.5/§14.7 п.10; root COMPLETED допускает per-test INSUFFICIENT_DATA после провала Self-check при продолжении и завершении очереди. DEC-030, DEC-034.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stepId",
+    "stepType",
+    "stepStatus",
+    "order",
+    "dependencies",
+    "resultRef",
+    "inputRefs",
+    "output",
+    "evidenceRefs",
+    "findings",
+    "missingInformation",
+    "error",
+    "stepCommitted"
+  ],
+  "properties": {
+    "stepId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Уникальный идентификатор шага в рамках анализа."
+    },
+    "testCaseId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "testCaseId теста, к которому относится шаг; null — для шагов уровня набора (DEC-030)."
+    },
+    "stepType": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Тип операции шага. Известные значения: PREPARE, PREPARE_SUMMARY, PROCESS_TESTS, TEST_RUN, TEST_CASE, DESCRIPTION, PUBLISH, VALIDATE_TEST_CASE, ANALYZE_EXECUTION, CLASSIFY_FAILURE, ASSESS_FLAKINESS, SELF_CHECK, FINALIZE. TEST_RUN, TEST_CASE и DESCRIPTION — последовательные шаги поиска и фиксации входов. Расширение допускается (DEC-037, Q-B2)."
+    },
+    "stepStatus": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "WAITING_FOR_DATA",
+        "FAILED",
+        "SKIPPED"
+      ],
+      "description": "Целевой статус шага; при отсутствии обязательного входа активный шаг TEST_RUN, TEST_CASE или DESCRIPTION получает WAITING_FOR_DATA, тогда как root PROCESS_TESTS остаётся IN_PROGRESS. WAITING_FOR_LLM — legacy handoff и не входит в целевой enum."
+    },
+    "startedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "Время начала выполнения шага (ISO 8601 UTC)."
+    },
+    "completedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "Время завершения шага (ISO 8601 UTC)."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Позиция шага в плане workflow."
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Идентификаторы шагов, результаты которых необходимы."
+    },
+    "resultRef": {
+      "oneOf": [
+        { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+        { "type": "null" }
+      ],
+      "description": "Непрозрачный внутренний ref сохранённого результата шага в активном хранилище; передаётся соответствующему MCP без изменения и самостоятельного разрешения TERA."
+    },
+    "inputRefs": {
+      "type": "array",
+      "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+      "description": "Непрозрачные внутренние refs входных данных шага; передаются соответствующему MCP без изменения и самостоятельного разрешения TERA."
+    },
+    "output": {
+      "type": "object",
+      "description": "Структурированный результат шага. Для завершённых LLM-этапов структура output определяется схемой соответствующего stepType; для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный LLM; Core валидирует его и публикует без самостоятельного изменения содержимого.",
+      "additionalProperties": true
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": {
+        "$ref": "evidence-ref.schema.json"
+      },
+      "description": "Структурированные ссылки на доказательства, подтверждающие выводы шага (REV-012)."
+    },
+    "findings": {
+      "type": "array",
+      "items": {},
+      "description": "Факты и выводы, полученные в результате выполнения шага."
+    },
+    "missingInformation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Для пропущенного необязательного attachment: true, если он нужен для проверки обязательного требования; false, если не нужен; null, если обязательность неизвестна. Само значение не меняет статус валидации; он определяется достаточностью совокупных evidence (D1 §11)."
+          },
+          "correlationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "description": "Информация, необходимая для анализа, но отсутствующая на момент выполнения шага. Непосредственно перечисленные в test-run-report необязательные attachments при пропуске фиксируются отдельными записями; required показывает их необходимость для проверки обязательных требований и не меняет статус валидации автоматически."
+    },
+    "error": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Информация об ошибке выполнения шага.",
+      "additionalProperties": true,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {}
+      }
+    },
+    "stepCommitted": {
+      "type": "boolean",
+      "description": "Маркер фиксации шага (DEC-040/OQ-15). true — результат шага записан в хранилище и провалидирован по схеме, шаг учитывается при resume; false/отсутствует до записи — шаг невалиден для resume."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "stepType": { "const": "PUBLISH" } },
+        "required": ["stepType"]
+      },
+      "then": {
+        "required": ["testCaseId"],
+        "properties": { "testCaseId": { "type": "null" } }
+      }
+    },
+    {
+      "description": "Структурированный результат шага. Состав зависит от stepType; для завершённых LLM-этапов структура output ограничена условными схемами ниже. Для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH сохраняется полный объект analysisResult, сформированный LLM; Core валидирует его и публикует без изменения содержимого.",
+      "if": {
+        "properties": {
+          "stepType": {
+            "const": "VALIDATE_TEST_CASE"
+          },
+          "stepStatus": {
+            "const": "COMPLETED"
+          }
+        },
+        "required": [
+          "stepType",
+          "stepStatus"
+        ]
+      },
+      "then": {
+        "properties": {
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["matrix"],
+            "properties": { "matrix": { "$ref": "conformance-matrix.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "ANALYZE_EXECUTION" }, "stepStatus": { "const": "COMPLETED" } },
+      "required": ["stepType", "stepStatus"]
+      },
+      "then": {
+        "properties": {
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["analysis"],
+            "properties": { "analysis": { "$ref": "execution-analysis.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "CLASSIFY_FAILURE" }, "stepStatus": { "const": "COMPLETED" } },
+        "required": ["stepType", "stepStatus"]
+      },
+      "then": {
+        "properties": {
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["diagnosis"],
+            "properties": { "diagnosis": { "$ref": "failure-diagnosis.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "PUBLISH" }, "stepStatus": { "const": "COMPLETED" } },
+        "required": ["stepType", "stepStatus"]
+      },
+      "then": {
+        "properties": {
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["analysisResult"],
+            "properties": {
+              "analysisResult": { "$ref": "analysis-result.schema.json" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

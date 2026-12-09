@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis-context.schema.json",
+  "title": "TERA Analysis State",
+  "description": "Контракт содержимого файла analysis-context.json — состояние анализа набора тестов. Ref-поля являются непрозрачными строками, передаваемыми и разрешаемыми MCP без форматной проверки TERA (DEC-REV-036); источник: D2 §14.6, §14.7; DEC-030, DEC-034, DEC-035, DEC-037, DEC-048/049.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "identity",
+    "status",
+    "createdAt",
+    "updatedAt",
+    "queue",
+    "progress",
+    "checkpoint",
+    "orchestration",
+    "tests",
+    "inputs",
+    "artifacts",
+    "tasks",
+    "runContext",
+    "resume",
+    "error"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["analysisId", "testRunExecutionId"],
+      "properties": {
+        "analysisId": { "type": "string", "minLength": 1 },
+        "testRunExecutionId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["PENDING", "IN_PROGRESS", "PARTIAL", "WAITING_FOR_DATA", "INSUFFICIENT_DATA", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"],
+      "description": "Целевой lifecycle status анализа набора (D2 §14.1). COMPLETED означает, что обработка очереди завершена, и допускает отдельные tests[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного Self-check; per-test исход сам по себе не устанавливает root INSUFFICIENT_DATA. Возможность и точка resume определяются checkpoint и целостностью сохранённых данных независимо от lifecycle status; resume продолжает с первого незакоммиченного шага и не повторяет committed шаги. CANCELLED устанавливается только при кооперативной отмене активного IN_PROGRESS workflow; незавершённый вызов LLM ожидается, его ответ не фиксируется, committed шаги сохраняются. WAITING_FOR_DATA используется при ожидании пригодного TestDescription; root status и шаг DESCRIPTION ожидают данные, а тот же analysisId продолжается после получения источника (DEC-048/049). Python Core вызывает LLM непосредственно внутри workflow; WAITING_FOR_LLM относится только к legacy handoff и не является целевым состоянием."
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "queue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order", "currentIndex"],
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "testCaseId в порядке запуска; только FAILED/PARTIAL/STOPPED, PASSED/SKIPPED не включаются (DEC-026, WF-01)."
+        },
+        "currentIndex": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["totalTests", "completedTests", "currentTestId", "currentStepId", "lastUpdatedAt"],
+      "properties": {
+        "totalTests": { "type": "integer", "minimum": 0 },
+        "completedTests": { "type": "integer", "minimum": 0 },
+        "currentTestId": { "type": ["string", "null"] },
+        "currentStepId": { "type": ["string", "null"] },
+        "lastUpdatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkpointId", "createdAt", "activeTestCaseId", "activeStepId", "lastCompletedStepId"],
+      "properties": {
+        "checkpointId": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "activeTestCaseId": { "type": ["string", "null"] },
+        "activeStepId": { "type": ["string", "null"] },
+        "lastCompletedStepId": { "type": ["string", "null"] }
+      }
+    },
+    "orchestration": {
+      "$ref": "#/$defs/workflow",
+      "description": "План этапов уровня набора. При WAITING_FOR_DATA корневой PROCESS_TESTS остаётся IN_PROGRESS, без missingInformation на этом шаге; активный шаг входных данных TEST_RUN, TEST_CASE или DESCRIPTION получает WAITING_FOR_DATA и содержит причину ожидания."
+    },
+    "tests": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/testState" }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifestRef", "summaryTestRunReport", "tests"],
+      "properties": {
+        "manifestRef": {
+          "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef",
+          "description": "Непрозрачный внутренний ref manifest источников и snapshots."
+        },
+        "summaryTestRunReport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref", "capturedAt", "hash"],
+          "properties": {
+            "ref": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+            "capturedAt": { "type": "string", "format": "date-time" },
+            "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+          }
+        },
+        "tests": {
+          "type": "object",
+          "description": "Входы тестов по testCaseId. Файловые refs указывают на неизменённые snapshots; provenance фиксируется в inputs/manifest.json. Прямые импорты TestCase — необязательный список.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies", "hashes"],
+            "properties": {
+              "testCase": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+              "testDescription": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+              "testRunReport": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+              "testCaseDependencies": {
+                "type": "array",
+                "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }
+              },
+              "hashes": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies"],
+                "properties": {
+                  "testCase": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+                  "testDescription": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+                  "testRunReport": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+                  "testCaseDependencies": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "runContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Набор параметров запуска, при которых сохранён анализ (DEC-035 п.5–7).",
+      "required": ["CLOUD_ENABLE", "configHash", "opencodeHash", "schemaVersion"],
+      "properties": {
+        "CLOUD_ENABLE": { "type": "boolean" },
+        "configHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "opencodeHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "schemaVersion": { "type": "string", "const": "1.0" }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["artifactId", "artifactType", "ref", "testCaseId", "createdAt", "producerStepId"],
+        "properties": {
+          "artifactId": { "type": "string", "minLength": 1 },
+          "artifactType": { "type": "string", "enum": ["STEP_RESULT", "EVIDENCE", "DIAGNOSTIC_DATA", "FINAL_REPORT"] },
+          "ref": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+          "testCaseId": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "producerStepId": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Подготовленные и переданные задачи интеграций. Для REPAIR_TEST запись создаётся до подтверждения пользователя и сохраняет request/approval/исход create_issue; GitLab Issue создаётся только после явного решения. Для TRIAGE_SOLUTION_ISSUE запись отражает передачу через активное хранилище. GENERATE_DESCRIPTION остаётся report task и не включается сюда.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["taskId", "testCaseId", "actionType", "channel", "createdAt"],
+        "properties": {
+          "taskId": { "type": "string", "minLength": 1 },
+          "testCaseId": { "type": "string", "minLength": 1 },
+          "actionType": {
+            "type": "string",
+            "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE"]
+          },
+          "channel": {
+            "type": "string",
+            "enum": ["ISSUE", "STORAGE"],
+            "description": "Канал доставки задачи: ISSUE — GitLab Issue; STORAGE — активное хранилище анализа (DEC-040/OQ-12)."
+          },
+          "requestRef": {
+            "oneOf": [
+              { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+              { "type": "null" }
+            ],
+            "description": "Непрозрачный внутренний ref файла задачи в активном хранилище анализа (для channel = STORAGE); null для channel = ISSUE. Формат ref TERA не проверяет и передаёт его MCP как есть."
+          },
+          "issueUrl": { "type": ["string", "null"], "format": "uri" },
+          "issueId": { "type": ["integer", "null"] },
+          "issueTitle": { "type": ["string", "null"] },
+          "targetAgent": { "type": ["string", "null"] },
+          "taskType": { "type": ["string", "null"] },
+          "approvalStatus": { "type": ["string", "null"], "enum": ["PENDING", "APPROVED", "REJECTED", null] },
+          "issueCreationStatus": { "type": ["string", "null"], "enum": ["NOT_REQUESTED", "CREATING", "CREATED", "FAILED", null] },
+          "issueCreationError": { "type": ["string", "null"] },
+          "request": { "$ref": "request.schema.json#/$defs/autotestFix" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "allOf": [
+          {
+            "description": "Для уже созданной ISSUE-задачи issueUrl обязателен; подготовленный REPAIR_TEST до подтверждения может иметь null issueUrl.",
+            "if": {
+              "properties": {
+                "channel": { "const": "ISSUE" },
+                "actionType": { "not": { "const": "REPAIR_TEST" } }
+              },
+              "required": ["channel", "actionType"]
+            },
+            "then": { "properties": { "issueUrl": { "type": "string", "format": "uri" } } }
+          },
+          {
+            "description": "channel = STORAGE → requestRef обязателен, issueUrl = null (DEC-040/OQ-12).",
+            "if": { "properties": { "channel": { "const": "STORAGE" } }, "required": ["channel"] },
+            "then": {
+              "properties": {
+                "requestRef": { "type": "string" },
+                "issueUrl": { "type": "null" }
+              }
+            }
+          },
+          {
+            "description": "REPAIR_TEST сохраняется как подготовленная задача до подтверждения; поля Issue остаются null, пока создание через GitLab MCP не подтверждено. REJECTED сочетается с NOT_REQUESTED при отказе до первой попытки и с FAILED при отказе от повтора после неопределённого результата.",
+            "if": { "properties": { "actionType": { "const": "REPAIR_TEST" } }, "required": ["actionType"] },
+            "then": {
+              "required": ["targetAgent", "taskType", "approvalStatus", "issueCreationStatus", "issueCreationError", "request", "requestRef", "issueUrl", "issueId", "issueTitle"],
+              "properties": {
+                "channel": { "const": "ISSUE" },
+                "targetAgent": { "const": "TestGenerationAgent" },
+                "taskType": { "const": "AUTOTEST_FIX" },
+                "approvalStatus": { "enum": ["PENDING", "APPROVED", "REJECTED"] },
+                "issueCreationStatus": { "enum": ["NOT_REQUESTED", "CREATING", "CREATED", "FAILED"] },
+                "requestRef": { "type": "null" },
+                "request": { "$ref": "request.schema.json#/$defs/autotestFix" }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "approvalStatus": { "const": "PENDING" } }, "required": ["approvalStatus"] },
+                  "then": { "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } } }
+                },
+                {
+                  "if": { "properties": { "approvalStatus": { "const": "REJECTED" } }, "required": ["approvalStatus"] },
+                  "then": { "properties": { "issueCreationStatus": { "enum": ["NOT_REQUESTED", "FAILED"] } } }
+                },
+                {
+                  "if": { "properties": { "issueCreationStatus": { "const": "CREATED" } }, "required": ["issueCreationStatus"] },
+                  "then": { "properties": { "issueUrl": { "type": "string", "format": "uri" }, "issueId": { "type": "integer" }, "issueTitle": { "type": "string", "minLength": 1 }, "approvalStatus": { "const": "APPROVED" }, "issueCreationError": { "type": "null" } } },
+                  "else": { "properties": { "issueUrl": { "type": "null" }, "issueId": { "type": "null" }, "issueTitle": { "type": "null" } } }
+                },
+                {
+                  "if": { "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } }, "required": ["issueCreationStatus"] },
+                  "then": { "properties": { "approvalStatus": { "enum": ["PENDING", "REJECTED"] } } }
+                },
+                {
+                  "if": { "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } }, "required": ["issueCreationStatus"] },
+                  "then": { "properties": { "issueCreationError": { "type": "null" } } }
+                },
+                {
+                  "if": { "properties": { "issueCreationStatus": { "const": "FAILED" } }, "required": ["issueCreationStatus"] },
+                  "then": { "properties": { "approvalStatus": { "enum": ["APPROVED", "REJECTED"] }, "issueCreationError": { "type": "string", "minLength": 1 } } }
+                },
+                {
+                  "if": { "properties": { "issueCreationStatus": { "const": "CREATING" } }, "required": ["issueCreationStatus"] },
+                  "then": { "properties": { "approvalStatus": { "const": "APPROVED" }, "issueCreationError": { "type": "null" } } }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Условия и состояние возобновления (DEC-035). Resume продолжает с первого незакоммиченного шага после последнего успешно завершённого. Решение основывается на checkpoint и целостности сохранённых state, snapshots и результатов шагов, независимо от lifecycle status. Перед повторным использованием Core валидирует snapshots и файлы committed шагов; при несоответствии resume прекращается.",
+      "required": ["allowed", "reason", "resumeFromTestCaseId", "resumeFromStepId", "lastResumeAt", "invalidatedSteps"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "reason": { "type": ["string", "null"] },
+        "resumeFromTestCaseId": { "type": ["string", "null"] },
+        "resumeFromStepId": { "type": ["string", "null"] },
+        "lastResumeAt": { "type": ["string", "null"], "format": "date-time" },
+        "invalidatedSteps": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "error": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "details": {}
+      }
+    }
+  },
+  "$defs": {
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflowId", "planStatus", "updatedAt", "steps"],
+      "properties": {
+        "workflowId": { "type": "string", "minLength": 1 },
+        "planStatus": { "type": "string", "enum": ["ACTIVE", "COMPLETED", "PAUSED", "FAILED", "CANCELLED"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "steps": { "type": "array", "items": { "$ref": "step-result.schema.json" } }
+      }
+    },
+    "testState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "testCaseId",
+        "testCasePath",
+        "testDescriptionPath",
+        "executionStatus",
+        "executionOrder",
+        "analysisStatus",
+        "validation",
+        "inputs",
+        "workflow",
+        "checkpoint",
+        "progress",
+        "runs",
+        "error"
+      ],
+      "properties": {
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "testCasePath": { "type": ["string", "null"], "minLength": 1, "description": "Внешний locator TestCase относительно корня проекта: исходный locator из Summary Report либо найденный поиском путь; null, если входной locator отсутствовал и поиск не установил путь. Это не внутренний file ref." },
+        "testDescriptionPath": {
+          "type": "string",
+          "description": "Внешний locator TestDescription; в Cloud Mode путь относительно GitLab project/branch, в Local Mode путь через Filesystem MCP. Пустая строка, если описание отсутствует; поле не является внутренним snapshot ref."
+        },
+        "executionStatus": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+        "executionOrder": { "type": "integer", "minimum": 1 },
+        "analysisStatus": {
+          "type": "string",
+          "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "INSUFFICIENT_DATA", "FAILED"],
+          "description": "Статус анализа конкретного теста (DEC-037, Q-C)."
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "coverage"],
+          "properties": {
+            "status": { "type": "string", "enum": ["VALIDATED", "NOT_VALIDATED", "INCONCLUSIVE", "NOT_PERFORMED"] },
+            "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies"],
+          "description": "Ссылки на неизменённые snapshots теста и необязательные прямые импорты TestCase; provenance хранится в inputs/manifest.json.",
+          "properties": {
+            "testCase": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+            "testDescription": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+            "testRunReport": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+            "testCaseDependencies": {
+              "type": "array",
+              "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }
+            }
+          }
+        },
+        "workflow": { "$ref": "#/$defs/workflow" },
+        "checkpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checkpointId", "createdAt", "testCaseId", "lastCompletedStepId", "resumeFromStepId"],
+          "properties": {
+            "checkpointId": { "type": "string", "minLength": 1 },
+            "createdAt": { "type": "string", "format": "date-time" },
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "lastCompletedStepId": { "type": ["string", "null"] },
+            "resumeFromStepId": { "type": ["string", "null"] }
+          }
+        },
+        "progress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["totalSteps", "completedSteps", "currentStepId", "lastUpdatedAt"],
+          "properties": {
+            "totalSteps": { "type": "integer", "minimum": 0 },
+            "completedSteps": { "type": "integer", "minimum": 0 },
+            "currentStepId": { "type": ["string", "null"] },
+            "lastUpdatedAt": { "type": "string", "format": "date-time" }
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["runId", "status", "timestamp"],
+            "properties": {
+              "runId": { "type": "string", "minLength": 1 },
+              "status": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+              "timestamp": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "error": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 },
+            "details": {}
+          }
+        }
+      }
+    }
+  }
+}

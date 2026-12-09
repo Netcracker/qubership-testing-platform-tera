@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "input-manifest.schema.json",
+  "title": "TERA Input Snapshot Manifest",
+  "description": "Manifest источников, сохранённых как неизменённые snapshots через storage adapter Python Core; внутренние refs разрешаются выбранным adapter-ом.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "analysisId", "sources"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "analysisId": { "type": "string", "minLength": 1 },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/source" }
+    }
+  },
+  "$defs": {
+    "opaqueFileRef": {
+      "type": "string",
+      "description": "Внутренний идентификатор файла/ресурса анализа, разрешаемый Python Core соответствующим storage adapter. Это не внешний source locator."
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceKind", "sourceLocator", "snapshotRef", "sourceHash"],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": [
+            "SUMMARY_TEST_RUN_REPORT",
+            "TEST_DESCRIPTION",
+            "TEST_CASE",
+            "TEST_CASE_DEPENDENCY",
+            "TEST_RUN_REPORT",
+            "TEST_RUN_REPORT_ATTACHMENT"
+          ]
+        },
+        "sourceLocator": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Исходный locator или locator относительно контекста источника. Локальные и прямые HTTP(S)-источники разрешает Python Core; S3 — через AWS SDK; GitLab locator-ы TestCase разрешаются Python Core через GitLab Repository API. Для связанной группы отчётов locator может быть задан относительно логически связанного каталога выполнения. Locator не содержит credentials или секреты."
+        },
+        "snapshotRef": { "$ref": "#/$defs/opaqueFileRef" },
+        "sourceHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "SHA-256 исходных байтов snapshot после получения."
+        }
+      }
+    }
+  }
+}

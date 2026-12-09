@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence-ref.schema.json",
+  "title": "TERA Evidence Reference",
+  "description": "Структурированная ссылка на свидетельство; sourceRef — непрозрачная внутренняя строка, передаваемая MCP без проверки формата и самостоятельного разрешения.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evidenceId", "sourceRef", "location"],
+  "properties": {
+    "evidenceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Непустой идентификатор, создаваемый LLM по G5 EVID. Схема задаёт только непустую строку и не проверяет формат или уникальность."
+    },
+    "sourceRef": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+    "location": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^json-pointer:(?:/(?:[^~/]|~[01])*)*$" },
+        { "pattern": "^lines:[1-9][0-9]*-[1-9][0-9]*$" },
+        { "const": "file" }
+      ],
+      "description": "JSON Pointer RFC 6901 с префиксом json-pointer:; включительный диапазон строк с нумерацией от 1; либо file для всего файла."
+    },
+    "sourceHash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Необязательный SHA-256 байтов snapshot."
+    }
+  }
+}

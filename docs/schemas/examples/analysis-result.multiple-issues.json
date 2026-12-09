@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "analysis-multiple-001",
+  "testRunExecutionId": "exec-multiple-001",
+  "analysisStatus": "COMPLETED",
+  "tasks": [],
+  "nextAction": {
+    "actionType": "HUMAN_TRIAGE",
+    "targetAgent": null,
+    "requestRef": null
+  },
+  "missingInformation": [],
+  "testResults": [
+    {
+      "testCaseId": "TC-42",
+      "testCasePath": "tests/TC-42.spec.ts",
+      "analysisStatus": "COMPLETED",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 1.0
+      },
+      "diagnosis": {
+        "failureCategory": "MULTIPLE_ISSUES",
+        "rootCause": null,
+        "confirmedCauses": [
+          {
+            "category": "AUTO_TEST_ISSUE",
+            "summary": "The test does not assert the documented HTTP 201 response.",
+            "evidenceRefs": [
+              { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" }
+            ]
+          },
+          {
+            "category": "SOLUTION_ISSUE",
+            "summary": "The service returned HTTP 500 for a request that conforms to the documented contract.",
+            "evidenceRefs": [
+              { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+            ]
+          }
+        ],
+        "expectedBehavior": "A conforming request returns HTTP 201.",
+        "actualBehavior": "The service returned HTTP 500 and the test omitted the required response assertion.",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" },
+          { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+        ],
+        "alternativeHypotheses": []
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [
+        {
+          "priority": "HIGH",
+          "action": "Review both confirmed causes and decide on corrective actions.",
+          "reason": "The analysis found separate confirmed test and service issues; the combined diagnosis requires human triage.",
+          "evidenceRefs": [
+            { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" },
+            { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+          ],
+          "actionType": "HUMAN_TRIAGE",
+          "expectedOutcome": "A person reviews the diagnosis and determines follow-up actions.",
+          "ref": null
+        }
+      ],
+      "missingInformation": [],
+      "nextAction": {
+        "actionType": "HUMAN_TRIAGE",
+        "targetAgent": null,
+        "requestRef": null
+      },
+      "runs": [
+        {
+          "runId": "run-multiple-001",
+          "status": "FAILED",
+          "timestamp": "2026-11-26T12:00:00Z"
+        }
+      ]
+    }
+  ]
+}

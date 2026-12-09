@@ -1,0 +1,764 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Mapping
+from urllib.parse import quote
+
+from src.config.config import Config
+from src.core.workflow import InputFile
+from src.sources.adapters import S3ObjectNotFoundError
+from src.sources.test_input_resolver import (
+    AllureGitLabTestInputResolver,
+    TestInputResolutionError,
+    _GitLabPathNotFound,
+)
+
+
+class FakeHttp:
+    def __init__(self, responses: Mapping[str, tuple[bytes, Mapping[str, str]]]) -> None:
+        self.responses = dict(responses)
+        self.requests: list[tuple[str, Mapping[str, str] | None]] = []
+
+    def __call__(
+        self,
+        locator: str,
+        headers: Mapping[str, str] | None,
+        timeout: float,
+    ) -> tuple[bytes, Mapping[str, str]]:
+        del timeout
+        self.requests.append((locator, headers))
+        try:
+            return self.responses[locator]
+        except KeyError as exc:
+            raise AssertionError(f"Unexpected request: {locator}") from exc
+
+
+class AllureGitLabResolverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        root = Path(self.temporary_directory.name)
+        self.config_path = root / "config.yaml"
+        config_text = (
+            "download:\n"
+            "  timeout_seconds: 3\n"
+            "test_case_path:\n"
+            "  - TestGeneration/tests/TestScenario\n"
+            "test_design_path:\n"
+            "  - TestGeneration/tests/TestDesign\n"
+            "git:\n"
+            "  url: https://git.example.test\n"
+            "  token: ${GITLAB_TOKEN}\n"
+            "  project_id: group/project\n"
+            "  branch: master\n"
+        )
+        self.config_path.write_text(config_text, encoding="utf-8")
+        self.original_token = os.environ.get("GITLAB_TOKEN")
+        os.environ["GITLAB_TOKEN"] = "test-token"
+        self.addCleanup(self._restore_token)
+
+    def _restore_token(self) -> None:
+        if self.original_token is None:
+            os.environ.pop("GITLAB_TOKEN", None)
+        else:
+            os.environ["GITLAB_TOKEN"] = self.original_token
+
+    def _resolver(self, http: FakeHttp) -> AllureGitLabTestInputResolver:
+        return AllureGitLabTestInputResolver(Config(self.config_path), http_get=http)
+
+    def test_http_test_run_search_uses_run_root_for_nested_summary(self) -> None:
+        summary_url = (
+            "https://results.example.test/run/email-notification-generated/"
+            "email-notification-results-generated.json"
+        )
+        allure_directory = "https://results.example.test/run/allure-results/"
+        report_url = allure_directory + "one-result.json"
+        report = json.dumps({"name": "Test case", "labels": []}).encode()
+        http = FakeHttp(
+            {
+                allure_directory: (b"<a href='one-result.json'>report</a>", {}),
+                report_url: (report, {}),
+            }
+        )
+
+        result = self._resolver(http).resolve(
+            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
+        )
+
+        self.assertEqual(result["testRunReport"].source_locator, report_url)
+        self.assertEqual(http.requests[0][0], allure_directory)
+
+    def test_http_test_run_search_uses_same_directory_for_summary_file(self) -> None:
+        summary_url = "https://results.example.test/run/summary.json"
+        allure_directory = "https://results.example.test/run/allure-results/"
+        report_url = allure_directory + "one-result.json"
+        report = json.dumps({"name": "Test case", "labels": []}).encode()
+        http = FakeHttp(
+            {
+                allure_directory: (b"<a href='one-result.json'>report</a>", {}),
+                report_url: (report, {}),
+            }
+        )
+
+        result = self._resolver(http).resolve(
+            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
+        )
+
+        self.assertEqual(result["testRunReport"].source_locator, report_url)
+        self.assertEqual(http.requests[0][0], allure_directory)
+
+    def test_explicit_http_test_run_path_does_not_fall_back(self) -> None:
+        summary_url = "https://results.example.test/run/summary.json"
+        selected_url = "https://results.example.test/run/missing.json"
+        http = FakeHttp({selected_url: (json.dumps({"name": "Other"}).encode(), {})})
+
+        result = self._resolver(http).resolve(
+            {
+                "test_name": "Expected",
+                "testRunReport": {"path": "missing.json", "isAvailable": True},
+            },
+            {"_tera_summary_source": summary_url},
+        )
+
+        self.assertIsNone(result["testRunReport"])
+        self.assertEqual([request[0] for request in http.requests], [selected_url])
+
+    def test_explicit_http_test_run_404_does_not_fall_back(self) -> None:
+        class MissingHttp:
+            def __init__(self) -> None:
+                self.requests: list[str] = []
+
+            def __call__(self, locator, headers, timeout):
+                del headers, timeout
+                self.requests.append(locator)
+                from src.sources.test_input_resolver import TestInputResolutionError
+
+                raise TestInputResolutionError("missing")
+
+        http = MissingHttp()
+        resolver = self._resolver(http)  # type: ignore[arg-type]
+        summary_url = "https://results.example.test/run/summary.json"
+        selected_url = "https://results.example.test/run/missing.json"
+
+        with self.assertRaisesRegex(TestInputResolutionError, "missing"):
+            resolver.resolve(
+                {
+                    "test_name": "Expected",
+                    "testRunReport": {"path": "missing.json"},
+                },
+                {"_tera_summary_source": summary_url},
+            )
+
+        self.assertEqual(http.requests, [selected_url])
+
+    def test_local_explicit_test_run_path_does_not_search_allure(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_directory:
+            root = Path(temp_directory)
+            summary = root / "summary.json"
+            summary.write_text("{}", encoding="utf-8")
+            allure = root / "allure-results"
+            allure.mkdir()
+            (allure / "matching-result.json").write_text(
+                json.dumps({"name": "Expected"}), encoding="utf-8"
+            )
+            resolver = self._resolver(FakeHttp({}))
+
+            result = resolver.resolve(
+                {
+                    "test_name": "Expected",
+                    "testRunReport": {
+                        "path": "missing-result.json",
+                        "isAvailable": True,
+                    },
+                },
+                {"_tera_summary_source": str(summary)},
+            )
+
+        self.assertIsNone(result["testRunReport"])
+
+    def test_local_windows_drive_scheme_is_not_treated_as_remote(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+
+        from src.sources.adapters import _locator_scheme
+
+        self.assertIsNone(_locator_scheme(r"C:\missing\case.spec.ts"))
+
+    def test_explicit_test_case_locator_from_other_source_is_not_searched(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        report = json.dumps(
+            {"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}
+        ).encode()
+        resolver._find_local_named = lambda *args: self.fail(  # type: ignore[attr-defined]
+            "must not search another source"
+        )
+        self.assertIsNone(
+            resolver._find_local_test_case(
+                InputFile("/run/allure-results/result.json", report),
+                "/run/summary.json",
+                {"testCase": {"path": "s3://bucket/case.spec.ts"}},
+            )
+        )
+
+    def test_explicit_test_description_path_takes_priority(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        resolver._download_repository_file = lambda path: b"description"  # type: ignore[method-assign]
+        resolver._list_repository_tree = lambda path: self.fail(  # type: ignore[method-assign]
+            "explicit path must not trigger name search"
+        )
+
+        found = resolver._find_test_description(
+            {"testDescription": {"path": "TestGeneration/tests/TestDesign/desc.md"}}
+        )
+        missing = resolver._find_test_description(
+            {
+                "testDescription": {"path": ""},
+            }
+        )
+
+        self.assertEqual(found.content, b"description")
+        self.assertIsNone(missing)
+
+    def test_missing_explicit_test_description_does_not_fall_back_to_search(
+        self,
+    ) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        resolver._download_repository_file = lambda path: (_ for _ in ()).throw(  # type: ignore[method-assign]
+            _GitLabPathNotFound(path)
+        )
+        resolver._list_repository_tree = lambda path: self.fail(  # type: ignore[method-assign]
+            "missing explicit path must not trigger name search"
+        )
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/case.spec.ts",
+            b"test case",
+        )
+
+        self.assertIsNone(
+            resolver._find_test_description(
+                {"testDescription": {"path": "TestGeneration/tests/TestDesign/missing.md"}},
+                test_case,
+            )
+        )
+
+    def test_gitlab_test_description_search_uses_test_case_stem_and_first_path(
+        self,
+    ) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        resolver._list_repository_tree = lambda path: [  # type: ignore[method-assign]
+            {"type": "blob", "path": f"{path}/z/FOO.SPEC-later.md"},
+            {"type": "blob", "path": f"{path}/a/foo.spec-test-description.md"},
+            {"type": "blob", "path": f"{path}/b/foo.spec-extra.md"},
+            {"type": "blob", "path": f"{path}/c/foo.spec.ts-test-description.md"},
+        ]
+        downloaded: list[str] = []
+
+        def download(path: str) -> bytes:
+            downloaded.append(path)
+            return b"description"
+
+        resolver._download_repository_file = download
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/"
+            "TestGeneration/tests/TestScenario/Foo.spec.ts",
+            b"test case",
+        )
+
+        found = resolver._find_test_description({}, test_case)
+
+        self.assertEqual(
+            downloaded,
+            ["TestGeneration/tests/TestDesign/a/foo.spec-test-description.md"],
+        )
+        self.assertEqual(found.content, b"description")
+        self.assertTrue(found.source_locator.endswith("foo.spec-test-description.md"))
+
+    def test_gitlab_test_description_search_returns_none_when_not_found(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        resolver._list_repository_tree = lambda path: [  # type: ignore[method-assign]
+            {"type": "blob", "path": f"{path}/unrelated.md"}
+        ]
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/case.spec.ts",
+            b"test case",
+        )
+
+        self.assertIsNone(resolver._find_test_description({}, test_case))
+
+    def test_gitlab_test_description_search_propagates_tree_errors(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+
+        def fail_search(path: str) -> list[dict[str, object]]:
+            raise TestInputResolutionError("GitLab search failed")
+
+        resolver._list_repository_tree = fail_search  # type: ignore[method-assign]
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/case.spec.ts",
+            b"test case",
+        )
+
+        with self.assertRaisesRegex(TestInputResolutionError, "GitLab search failed"):
+            resolver._find_test_description({}, test_case)
+
+    def test_gitlab_test_description_download_disappearance_is_an_error(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        resolver._list_repository_tree = lambda path: [  # type: ignore[method-assign]
+            {"type": "blob", "path": f"{path}/case.spec-test-description.md"}
+        ]
+        resolver._download_repository_file = lambda path: (_ for _ in ()).throw(  # type: ignore[method-assign]
+            _GitLabPathNotFound(path)
+        )
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/case.spec.ts",
+            b"test case",
+        )
+
+        with self.assertRaisesRegex(TestInputResolutionError, "disappeared"):
+            resolver._find_test_description({}, test_case)
+
+    def test_local_test_description_search_uses_test_design_path(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        design_root = resolver.project_root / "TestGeneration" / "tests" / "TestDesign"
+        design_root.mkdir(parents=True)
+        (design_root / "unrelated.md").write_text("ignore", encoding="utf-8")
+        (design_root / "Foo.spec-test-description.md").write_bytes(b"description")
+        test_case = InputFile("TestGeneration/tests/TestScenario/Foo.spec.ts", b"case")
+
+        found = resolver._find_local_test_description(
+            {}, "local-summary.json", test_case
+        )
+
+        self.assertEqual(found.content, b"description")
+        self.assertTrue(found.source_locator.endswith("Foo.spec-test-description.md"))
+
+    def test_local_missing_explicit_test_description_does_not_search_by_name(
+        self,
+    ) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        design_root = resolver.project_root / "TestGeneration" / "tests" / "TestDesign"
+        design_root.mkdir(parents=True)
+        (design_root / "Foo.spec-test-description.md").write_bytes(b"description")
+        summary = Path(self.temporary_directory.name) / "summary.json"
+        summary.write_text("{}", encoding="utf-8")
+        test_case = InputFile("TestGeneration/tests/TestScenario/Foo.spec.ts", b"case")
+
+        found = resolver._find_local_test_description(
+            {"testDescription": {"path": "missing.md"}},
+            str(summary),
+            test_case,
+        )
+
+        self.assertIsNone(found)
+
+    def test_explicit_gitlab_test_case_path_does_not_fall_back_to_name_search(self) -> None:
+        explicit_path = (
+            "https://git.example.test/group/project/-/blob/master/"
+            "TestGeneration/tests/TestScenario/missing.spec.ts"
+        )
+        gitlab_raw = (
+            "https://git.example.test/api/v4/projects/group%2Fproject/"
+            "repository/files/TestGeneration%2Ftests%2FTestScenario%2Fmissing.spec.ts/"
+            "raw?ref=master"
+        )
+        resolver = self._resolver(FakeHttp({}))
+        resolver.http_get = FakeHttp(
+            {gitlab_raw: (b"", {})}
+        )  # type: ignore[method-assign]
+        resolver._download_repository_file = lambda path: (_ for _ in ()).throw(  # type: ignore[method-assign]
+            TestInputResolutionError("missing explicit file")
+        )
+        resolver._find_test_case = lambda content: self.fail(  # type: ignore[method-assign]
+            "must not search by suite after explicit path"
+        )
+        test_run = json.dumps({"name": "Test case", "labels": []}).encode()
+        allure_listing = "https://results.example.test/run/allure-results/"
+        result_url = allure_listing + "test-result.json"
+        resolver.http_get = FakeHttp(
+            {
+                allure_listing: (b"<a href='test-result.json'>result</a>", {}),
+                result_url: (test_run, {}),
+            }
+        )
+
+        with self.assertRaisesRegex(TestInputResolutionError, "missing explicit file"):
+            resolver.resolve(
+                {
+                    "test_name": "Test case",
+                    "testCase": {"path": explicit_path},
+                },
+                {"_tera_summary_source": "https://results.example.test/run/summary.json"},
+            )
+
+    def test_local_summary_resolves_all_inputs_only_from_local_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_directory:
+            root = Path(temp_directory)
+            summary = root / "run" / "email-notification-generated" / "summary.json"
+            summary.parent.mkdir(parents=True)
+            summary.write_text("{}", encoding="utf-8")
+            allure_directory = root / "run" / "allure-results"
+            allure_directory.mkdir()
+            report = allure_directory / "matched-result.json"
+            report.write_text(
+                json.dumps({"name": "Expected", "labels": []}), encoding="utf-8"
+            )
+            test_case = root / "case.spec.ts"
+            test_case.write_text("test case", encoding="utf-8")
+            description = root / "description.md"
+            description.write_text("description", encoding="utf-8")
+            resolver = self._resolver(FakeHttp({}))
+
+            result = resolver.resolve(
+                {
+                    "test_name": "Expected",
+                    "testCase": {"path": str(test_case), "isAvailable": True},
+                    "testDescription": {
+                        "path": str(description),
+                        "isAvailable": True,
+                    },
+                },
+                {"_tera_summary_source": str(summary)},
+            )
+
+        self.assertEqual(result["testRunReport"].source_locator, str(report.resolve()))
+        self.assertEqual(result["testCase"].content, b"test case")
+        self.assertEqual(result["testDescription"].content, b"description")
+
+    def test_s3_test_run_uses_s3_source_and_gitlab_test_case(self) -> None:
+        class S3Stub:
+            def __init__(self) -> None:
+                self.listed: list[tuple[str, str]] = []
+
+            @staticmethod
+            def _parse_locator(locator: str) -> tuple[str, str]:
+                bucket, key = locator[5:].split("/", 1)
+                return bucket, key
+
+            def list_objects(self, bucket: str, prefix: str) -> list[str]:
+                self.listed.append((bucket, prefix))
+                return [prefix + "one-result.json"]
+
+            def get_object(self, bucket: str, key: str) -> bytes:
+                return json.dumps({"name": "Expected", "labels": []}).encode()
+
+        s3 = S3Stub()
+        resolver = AllureGitLabTestInputResolver(
+            Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3
+        )
+        resolver._find_test_case = lambda content: InputFile(  # type: ignore[method-assign]
+            "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/case.spec.ts",
+            b"case",
+        )
+        resolver._find_test_case_dependencies = lambda test_case: []  # type: ignore[method-assign]
+        resolver._find_test_description = lambda test, test_case=None: None  # type: ignore[method-assign]
+
+        result = resolver.resolve(
+            {"test_name": "Expected"},
+            {
+                "_tera_summary_source": (
+                    "s3://bucket/run/email-notification-generated/summary.json"
+                )
+            },
+        )
+
+        self.assertEqual(
+            result["testRunReport"].source_locator,
+            "s3://bucket/run/allure-results/one-result.json",
+        )
+        self.assertEqual(s3.listed, [("bucket", "run/allure-results/")])
+        self.assertTrue(result["testCase"].source_locator.startswith("https://git."))
+
+    def test_s3_explicit_test_run_missing_does_not_search_allure(self) -> None:
+        class S3Stub:
+            listed = False
+
+            @staticmethod
+            def _parse_locator(locator: str) -> tuple[str, str]:
+                bucket, key = locator[5:].split("/", 1)
+                return bucket, key
+
+            def get_object(self, bucket: str, key: str) -> bytes:
+                raise S3ObjectNotFoundError("missing")
+
+            def list_objects(self, bucket: str, prefix: str) -> list[str]:
+                self.listed = True
+                return []
+
+        s3 = S3Stub()
+        resolver = AllureGitLabTestInputResolver(
+            Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3
+        )
+        result = resolver._find_s3_test_run(
+            "Expected",
+            "s3://bucket/run/summary.json",
+            {"testRunReport": {"path": "missing.json", "isAvailable": True}},
+        )
+
+        self.assertIsNone(result)
+        self.assertFalse(s3.listed)
+
+    def test_finds_matching_allure_report_and_gitlab_test_case(self) -> None:
+        summary_url = (
+            "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/"
+            "email-notification-generated/email-notification-results-generated.json"
+        )
+        allure_directory = (
+            "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/"
+            "allure-results/"
+        )
+        first_report_url = allure_directory + "a-result.json"
+        matched_report_url = allure_directory + "b-result.json"
+        listing = b"<a href='a-result.json'>a</a><a href='b-result.json'>b</a><a href='ignore.json'>ignore</a>"
+        first_report = json.dumps({"name": "Other test", "labels": []}).encode()
+        matched_report = json.dumps(
+            {
+                "name": "Create RCA with postpaid billing account",
+                "labels": [{"name": "suite", "value": "CreateRca.spec.ts"}],
+            }
+        ).encode()
+        project = quote("group/project", safe="")
+        tree_url = (
+            f"https://git.example.test/api/v4/projects/{project}/repository/tree?"
+            "path=TestGeneration%2Ftests%2FTestScenario&ref=master&recursive=true"
+            "&per_page=100&page=1"
+        )
+        description_tree_url = (
+            f"https://git.example.test/api/v4/projects/{project}/repository/tree?"
+            "path=TestGeneration%2Ftests%2FTestDesign&ref=master&recursive=true"
+            "&per_page=100&page=1"
+        )
+        tree = json.dumps(
+            [
+                {
+                    "type": "blob",
+                    "path": "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+                }
+            ]
+        ).encode()
+        description_tree = json.dumps(
+            [
+                {
+                    "type": "blob",
+                    "path": (
+                        "TestGeneration/tests/TestDesign/"
+                        "CreateRca.spec-test-description.md"
+                    ),
+                }
+            ]
+        ).encode()
+        description_raw_url = (
+            f"https://git.example.test/api/v4/projects/{project}/repository/files/"
+            "TestGeneration%2Ftests%2FTestDesign%2FCreateRca.spec-test-description.md"
+            "/raw?ref=master"
+        )
+        raw_url = (
+            f"https://git.example.test/api/v4/projects/{project}/repository/files/"
+            "TestGeneration%2Ftests%2FTestScenario%2FCreateRca.spec.ts/raw?ref=master"
+        )
+        test_case = b"test source"
+        http = FakeHttp(
+            {
+                allure_directory: (listing, {}),
+                first_report_url: (first_report, {}),
+                matched_report_url: (matched_report, {}),
+                tree_url: (tree, {"X-Next-Page": ""}),
+                description_tree_url: (description_tree, {"X-Next-Page": ""}),
+                raw_url: (test_case, {}),
+                description_raw_url: (b"test description", {}),
+            }
+        )
+
+        result = self._resolver(http).resolve(
+            {"test_name": "Create RCA with postpaid billing account"},
+            {"_tera_summary_source": summary_url},
+        )
+
+        self.assertEqual(result["testRunReport"].source_locator, matched_report_url)
+        self.assertEqual(result["testRunReport"].content, matched_report)
+        self.assertEqual(result["testCase"].content, test_case)
+        self.assertIn("CreateRca.spec.ts", result["testCase"].source_locator)
+        self.assertEqual(result["testDescription"].content, b"test description")
+        self.assertTrue(
+            result["testDescription"].source_locator.endswith(
+                "CreateRca.spec-test-description.md"
+            )
+        )
+        self.assertEqual(result["testCaseDependencies"], [])
+        self.assertEqual(
+            [request[0] for request in http.requests[:3]],
+            [allure_directory, first_report_url, matched_report_url],
+        )
+        self.assertTrue(
+            all(
+                headers and headers.get("PRIVATE-TOKEN") == "test-token"
+                for locator, headers in http.requests
+                if "git.example.test/api/" in locator
+            )
+        )
+
+    def test_exact_name_must_match(self) -> None:
+        summary_url = "https://results.example.test/run/email-notification-results-generated.json"
+        listing_url = "https://results.example.test/run/allure-results/"
+        report_url = listing_url + "one-result.json"
+        http = FakeHttp(
+            {
+                listing_url: (b"<a href='one-result.json'>file</a>", {}),
+                report_url: (json.dumps({"name": "Test case extra"}).encode(), {}),
+            }
+        )
+
+        result = self._resolver(http).resolve(
+            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
+        )
+
+        self.assertIsNone(result["testRunReport"])
+        self.assertIsNone(result["testCase"])
+
+    def test_multiple_same_named_test_cases_are_not_selected_arbitrarily(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        report = json.dumps(
+            {"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}
+        ).encode()
+        resolver._list_repository_tree = lambda path: [
+            {"type": "blob", "path": f"{path}/CreateRca.spec.ts"},
+            {"type": "blob", "path": f"{path}/nested/CreateRca.spec.ts"},
+        ]
+
+        with self.assertRaisesRegex(TestInputResolutionError, "Multiple GitLab"):
+            resolver._find_test_case(report)
+
+    def test_direct_project_imports_are_resolved_and_external_imports_skipped(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/"
+            "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+            b"""
+import type { Page } from '@playwright/test';
+import { TagHelper } from 'TestGeneration/SharedRuntime/TagHelper';
+import { CustomerOnboardingWorkflow } from '../Business/CustomerOnboardingWorkflow';
+import { Missing } from '../Business/Missing';
+""",
+        )
+
+        resolver._repository_root_contains = lambda name: name in {
+            "TestGeneration",
+            "@playwright",
+        }
+        resolver._list_repository_tree = lambda path, **kwargs: {
+            "TestGeneration/SharedRuntime": [
+                {
+                    "type": "blob",
+                    "path": "TestGeneration/SharedRuntime/TagHelper.ts",
+                }
+            ],
+            "TestGeneration/tests/Business": [
+                {
+                    "type": "blob",
+                    "path": "TestGeneration/tests/Business/CustomerOnboardingWorkflow.ts",
+                }
+            ],
+            "TestGeneration/tests/Business/Missing": [],
+        }.get(path, [])
+        downloaded: list[str] = []
+
+        def download(path: str) -> bytes:
+            downloaded.append(path)
+            return f"// {path}".encode()
+
+        resolver._download_repository_file = download
+
+        dependencies = resolver._find_test_case_dependencies(test_case)
+
+        self.assertEqual(
+            downloaded,
+            [
+                "TestGeneration/SharedRuntime/TagHelper.ts",
+                "TestGeneration/tests/Business/CustomerOnboardingWorkflow.ts",
+            ],
+        )
+        self.assertEqual(len(dependencies), 2)
+        self.assertIn("TagHelper.ts", dependencies[0].source_locator)
+        self.assertIn("CustomerOnboardingWorkflow.ts", dependencies[1].source_locator)
+
+    def test_local_imports_can_resolve_outside_test_case_search_root(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        scenario_directory = (
+            resolver.project_root / "TestGeneration" / "tests" / "TestScenario"
+        )
+        shared_directory = resolver.project_root / "SharedRuntime"
+        business_directory = (
+            resolver.project_root / "TestGeneration" / "tests" / "Business"
+        )
+        scenario_directory.mkdir(parents=True)
+        shared_directory.mkdir(parents=True)
+        business_directory.mkdir(parents=True)
+
+        test_case_path = scenario_directory / "CreateRca.spec.ts"
+        test_case_path.write_text(
+            "import { TagHelper } from 'TestGeneration/SharedRuntime/TagHelper';\n"
+            "import { Runtime } from 'SharedRuntime/Runtime';\n"
+            "import { Workflow } from '../Business/Workflow';\n"
+            "import { External } from '@playwright/test';\n"
+            "import { Missing } from '../Business/Missing';\n",
+            encoding="utf-8",
+        )
+        (shared_directory / "TagHelper.ts").write_text("export {};", encoding="utf-8")
+        test_generation_shared = (
+            resolver.project_root / "TestGeneration" / "SharedRuntime"
+        )
+        test_generation_shared.mkdir(parents=True)
+        (test_generation_shared / "TagHelper.ts").write_text(
+            "export {};", encoding="utf-8"
+        )
+        (shared_directory / "Runtime.ts").write_text("export {};", encoding="utf-8")
+        (business_directory / "Workflow.ts").write_text("export {};", encoding="utf-8")
+
+        dependencies = resolver._find_local_test_case_dependencies(
+            InputFile(str(test_case_path), test_case_path.read_bytes())
+        )
+
+        self.assertEqual(
+            {item.source_locator for item in dependencies},
+            {
+                str((test_generation_shared / "TagHelper.ts").resolve()),
+                str((shared_directory / "Runtime.ts").resolve()),
+                str((business_directory / "Workflow.ts").resolve()),
+            },
+        )
+
+    def test_local_import_resolution_rejects_paths_outside_project_root(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        outside = Path(self.temporary_directory.name).parent / "outside-dependency.ts"
+        outside.write_text("export {};", encoding="utf-8")
+        self.addCleanup(outside.unlink)
+        test_case_path = (
+            resolver.project_root / "TestGeneration" / "tests" / "TestScenario" / "case.spec.ts"
+        )
+
+        self.assertIsNone(
+            resolver._resolve_local_import(
+                "../../../../../../outside-dependency", str(test_case_path)
+            )
+        )
+
+    def test_import_path_resolution_uses_test_case_parent_for_relative_paths(self) -> None:
+        self.assertEqual(
+            AllureGitLabTestInputResolver._resolve_import_path(
+                "../Business/CustomerOnboardingWorkflow",
+                "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+            ),
+            "TestGeneration/tests/Business/CustomerOnboardingWorkflow",
+        )
+        self.assertEqual(
+            AllureGitLabTestInputResolver._resolve_import_path(
+                "@playwright/test",
+                "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+            ),
+            "@playwright/test",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

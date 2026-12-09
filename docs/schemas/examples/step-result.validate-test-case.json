@@ -1,0 +1,228 @@
+{
+  "stepId": "step-103",
+  "testCaseId": "TC_002_v001_CreateRca",
+  "stepType": "VALIDATE_TEST_CASE",
+  "stepStatus": "COMPLETED",
+  "startedAt": "2026-11-24T10:00:00Z",
+  "completedAt": "2026-11-24T10:03:12Z",
+  "order": 3,
+  "dependencies": [
+    "step-102"
+  ],
+  "resultRef": "steps/step-103.json",
+  "inputRefs": [
+    "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+    "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts",
+    "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+    "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json"
+  ],
+  "output": {
+    "matrix": [
+      {
+        "requirementId": "REQ-001",
+        "criterion": "SCENARIO_INTENT",
+        "mandatory": null,
+        "severity": "CRITICAL",
+        "requirement": {
+          "source": "TestDescription",
+          "description": "Create a new residential customer (RCA) in TOMS via its internal REST API.",
+          "sourceRefs": [
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 11,
+              "endLine": 11
+            },
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 219,
+              "endLine": 219
+            }
+          ]
+        },
+        "testCaseImplementation": {
+          "stepId": "step-1",
+          "description": "Calls onboardingWorkflow.createRcaWithPostpaidBa()"
+        },
+        "testCaseRefs": [
+          {
+            "file": "tests/TestScenario/CreateRca.spec.ts",
+            "startLine": 22,
+            "endLine": 24
+          }
+        ],
+        "expectedBehavior": "A new residential customer (RCA) is created in TOMS.",
+        "actualBehavior": {
+          "status": "AVAILABLE",
+          "description": "Test failed at POST /createRca with HTTP 422 Unknown."
+        },
+        "matchStatus": "MATCH",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000006", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts", "location": "lines:22-24" },
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000014", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts", "location": "lines:35-45" }
+        ],
+        "reasoning": "Implementation invokes the workflow that creates an RCA. No explicit mandatory/optional signal applies, so mandatory is null. Severity is CRITICAL because creating the customer is the central scenario outcome.",
+        "missingInformation": []
+      },
+      {
+        "requirementId": "REQ-002",
+        "criterion": "ASSERTIONS",
+        "mandatory": null,
+        "severity": "MAJOR",
+        "requirement": {
+          "source": "TestDescription",
+          "description": "The Create RCA API call returns HTTP 200 OK.",
+          "sourceRefs": [
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 163,
+              "endLine": 163
+            },
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 261,
+              "endLine": 261
+            }
+          ]
+        },
+        "testCaseImplementation": {
+          "stepId": "step-11",
+          "description": "CustomerOnboardingWorkflow.createRca calls APIHelper.post and expects a truthy response."
+        },
+        "testCaseRefs": [
+          {
+            "file": "tests/Business/CustomerOnboardingWorkflow.ts",
+            "startLine": 124,
+            "endLine": 127
+          }
+        ],
+        "expectedBehavior": "HTTP 200 OK.",
+        "actualBehavior": {
+          "status": "AVAILABLE",
+          "description": "POST returned HTTP 422 with empty body."
+        },
+        "matchStatus": "MISMATCH",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000014", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts", "location": "lines:124-127" },
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" }
+        ],
+        "reasoning": "The test checks only that the response exists; the HTTP status code is not explicitly asserted. The description states HTTP 200 as expected behavior but does not explicitly make that check mandatory, so mandatory is null. Severity is MAJOR because this is a key API response contract.",
+        "missingInformation": []
+      },
+      {
+        "requirementId": "REQ-003",
+        "criterion": "DATA_FLOW",
+        "mandatory": null,
+        "severity": "MAJOR",
+        "requirement": {
+          "source": "TestDescription",
+          "description": "The customer ID returned by Endpoint 1 is used as the customer ID in the postpaid billing-account request.",
+          "sourceRefs": [
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 180,
+              "endLine": 182
+            },
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 184,
+              "endLine": 195
+            },
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 238,
+              "endLine": 240
+            }
+          ]
+        },
+        "testCaseImplementation": {
+          "stepId": "step-2",
+          "description": "CustomerOnboardingWorkflow creates the billing account using the customer id returned by createRca."
+        },
+        "testCaseRefs": [
+          {
+            "file": "tests/Business/CustomerOnboardingWorkflow.ts",
+            "startLine": 35,
+            "endLine": 45
+          }
+        ],
+        "expectedBehavior": "The request uses the customer ID returned by the RCA-creation step.",
+        "actualBehavior": {
+          "status": "AVAILABLE",
+          "description": "The billing-account request is built using the customer ID from the RCA result."
+        },
+        "matchStatus": "MATCH",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000014", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts", "location": "lines:35-45" }
+        ],
+        "reasoning": "The implementation passes the customer ID obtained from the RCA result to the billing-account request. The runtime failure does not change this source-code conformance result. No explicit mandatory/optional signal applies, so mandatory is null. Severity is MAJOR because the ID links the two API operations.",
+        "missingInformation": []
+      },
+      {
+        "requirementId": "REQ-004",
+        "criterion": "ASSERTIONS",
+        "mandatory": true,
+        "severity": "CRITICAL",
+        "requirement": {
+          "source": "TestDescription",
+          "description": "If no JSESSIONID is found in the login response, the test fails.",
+          "sourceRefs": [
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 90,
+              "endLine": 90
+            },
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 272,
+              "endLine": 274
+            }
+          ]
+        },
+        "testCaseImplementation": {
+          "description": "The available TestCase source does not include the login-response header handling needed to verify cookie extraction."
+        },
+        "testCaseRefs": [],
+        "expectedBehavior": "The test fails when the login response has no JSESSIONID cookie.",
+        "actualBehavior": {
+          "status": "NOT_AVAILABLE",
+          "description": null
+        },
+        "matchStatus": "NOT_VERIFIABLE",
+        "evidenceRefs": [],
+        "reasoning": "The TestDescription explicitly says absence of JSESSIONID must cause test failure, so this requirement is mandatory. The relevant login implementation is not present in the available TestCase source, preventing verification. Severity is CRITICAL because session authorization is required for subsequent API calls.",
+        "missingInformation": [
+          "TestCase source for the TOMS login response and Set-Cookie handling."
+        ]
+      }
+    ]
+  },
+  "evidenceRefs": [
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000013", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md", "location": "lines:1-12" },
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000006", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts", "location": "lines:22-24" },
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000014", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts", "location": "lines:124-127" },
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" },
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000008", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/attachments/attachments/response.txt", "location": "file" }
+  ],
+  "findings": [
+    "REQ-001: scenario intent matches the RCA-creation workflow.",
+    "REQ-002: the expected HTTP 200 response status is not asserted by the visible implementation.",
+    "REQ-003: customer ID data flow to the billing-account request matches.",
+    "REQ-004: JSESSIONID extraction is not verifiable from the available TestCase source."
+  ],
+  "missingInformation": [
+    {
+      "item": "Post-creation verification step",
+      "reason": "Cannot confirm the billing account is linked to the customer.",
+      "required": false,
+      "correlationId": null
+    },
+    {
+      "item": "Optional diagnostic Response attachment",
+      "reason": "The attachment was unavailable; the remaining evidence was sufficient for the required checks.",
+      "required": false,
+      "correlationId": null
+    }
+  ],
+  "error": null,
+  "stepCommitted": true
+}

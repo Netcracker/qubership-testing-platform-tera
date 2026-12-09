@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "analysis-cancelled-001",
+  "testRunExecutionId": "exec-2026-002",
+  "analysisStatus": "CANCELLED",
+  "tasks": [],
+  "nextAction": null,
+  "missingInformation": [],
+  "testResults": [
+    {
+      "testCaseId": "TC_002_v001_CreateRca",
+      "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+      "analysisStatus": "COMPLETED",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 1.0
+      },
+      "diagnosis": {
+        "failureCategory": "UNKNOWN",
+        "rootCause": null,
+        "confirmedCauses": [],
+        "expectedBehavior": null,
+        "actualBehavior": null,
+        "evidenceRefs": [],
+        "alternativeHypotheses": []
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [],
+      "missingInformation": [],
+      "nextAction": null,
+      "runs": [
+        {
+          "runId": "run-completed-002",
+          "status": "FAILED",
+          "timestamp": "2026-11-26T11:00:00Z"
+        }
+      ]
+    },
+    {
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "testCasePath": "tests/TestScenario/CreateCustomer.spec.ts",
+      "analysisStatus": "IN_PROGRESS",
+      "validation": {
+        "status": "NOT_PERFORMED",
+        "coverage": null
+      },
+      "diagnosis": null,
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [],
+      "missingInformation": [],
+      "nextAction": null,
+      "runs": [
+        {
+          "runId": "run-cancelled-002",
+          "status": "FAILED",
+          "timestamp": "2026-11-26T11:12:00Z"
+        }
+      ]
+    }
+  ]
+}

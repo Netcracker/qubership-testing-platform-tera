@@ -1,0 +1,569 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis-result.schema.json",
+  "title": "TERA Analysis Result",
+  "description": "Контракт полного объекта analysis_result.json. LLM формирует объект на шаге PUBLISH из сохранённых результатов; Python Core проверяет и публикует его без изменения содержимого. Root COMPLETED означает, что обработка очереди завершена, и допускает отдельные testResults[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного per-test Self-check (D1 §9, §13; D2 §14.1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "analysisId",
+    "testRunExecutionId",
+    "analysisStatus",
+    "tasks",
+    "nextAction",
+    "missingInformation",
+    "testResults"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Версия схемы (DEC-021)."
+    },
+    "analysisId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Идентификатор анализа; один на диагностику summary-test-run-report (DEC-008, DEC-021, DEC-023)."
+    },
+    "testRunExecutionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Канонический идентификатор запуска из execution_info.testRunExecutionId (DEC-008, DEC-024)."
+    },
+    "analysisStatus": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "IN_PROGRESS",
+        "PARTIAL",
+        "WAITING_FOR_DATA",
+        "INSUFFICIENT_DATA",
+        "PAUSED",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED"
+      ],
+      "description": "Целевой lifecycle status обработки набора (D2 §14.1, DEC-027). WAITING_FOR_LLM — legacy handoff и не входит в целевой enum. COMPLETED устанавливается после обработки всей очереди, в том числе если отдельные тесты имеют per-test INSUFFICIENT_DATA; причины таких исходов находятся в соответствующих testResults[]. При WAITING_FOR_DATA публикуется промежуточный результат с завершёнными и начатыми тестами очереди; при CANCELLED — частичный результат по последнему committed состоянию. Оба статуса имеют root nextAction = null."
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Операционные задачи и подготовленные запросы в итоговом report, формируемые LLM по сохранённому состоянию. Для каждой задачи обязательна ровно одна task-backed рекомендация в testResults[].recommendations[] со ссылкой taskRef. REPAIR_TEST публикуется как подготовленная задача со статусом approvalStatus = PENDING; после пользовательского решения LLM формирует и Core повторно публикует новый полный объект report. До подтверждения GitLab Issue не создаётся. REJECTED сочетается с NOT_REQUESTED при отказе до первой попытки и с FAILED, если пользователь отказывается от повтора после ошибки/неопределённого результата.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["taskId", "testCaseId", "actionType", "createdAt"],
+        "properties": {
+          "taskId": { "type": "string", "minLength": 1 },
+          "testCaseId": { "type": "string", "minLength": 1 },
+          "actionType": {
+            "type": "string",
+            "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE", "GENERATE_DESCRIPTION"]
+          },
+          "targetAgent": { "type": "string", "minLength": 1 },
+          "taskType": { "type": "string", "minLength": 1 },
+          "approvalStatus": {
+            "type": "string",
+            "enum": ["PENDING", "APPROVED", "REJECTED"],
+            "description": "Статус пользовательского решения. Для REPAIR_TEST отражает разрешение на создание Issue; REJECTED сочетается с NOT_REQUESTED при отказе до первой попытки и с FAILED при явном отказе от повтора после ошибки/неопределённого результата. Для GENERATE_DESCRIPTION действует отдельный контракт ручной передачи."
+          },
+          "issueCreationStatus": {
+            "type": "string",
+            "enum": ["NOT_REQUESTED", "CREATING", "CREATED", "FAILED"],
+            "description": "Для REPAIR_TEST: NOT_REQUESTED до решения или после первого отказа; CREATING — подтверждение принято и вызов create_issue начат; CREATED — MCP вернул подтверждённый успех; FAILED — ошибка/неопределённый результат или восстановленная прерванная операция, наличие Issue не подтверждено. При FAILED возможны отдельное подтверждение повтора либо явный отказ с сохранением FAILED и ошибки; автоматического повтора нет."
+          },
+          "issueCreationError": { "type": ["string", "null"], "description": "Безопасное диагностическое описание последней ошибки create_issue; секреты и исходные чувствительные данные MCP не включаются." },
+          "request": {
+            "$ref": "request.schema.json",
+            "description": "Структурированный запрос внешнему агенту по существующему request.schema.json; контракт не дублируется."
+          },
+          "issueUrl": { "type": ["string", "null"], "format": "uri" },
+          "issueId": { "type": ["integer", "null"] },
+          "issueTitle": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "allOf": [
+          {
+            "description": "Для задачи GENERATE_DESCRIPTION поля отчётного request обязательны; targetAgent и taskType согласованы с DEC-042.",
+            "if": {
+              "properties": { "actionType": { "const": "GENERATE_DESCRIPTION" } },
+              "required": ["actionType"]
+            },
+            "then": {
+              "required": ["targetAgent", "taskType", "approvalStatus", "request"],
+              "properties": {
+                "targetAgent": { "const": "TestDesignGenerationAgent" },
+                "taskType": { "const": "TEST_DESCRIPTION_GENERATION" },
+                "request": { "$ref": "request.schema.json#/$defs/testDescriptionGeneration" }
+              }
+            }
+          },
+          {
+            "description": "Для REPAIR_TEST report task содержит подготовленный AUTOTEST_FIX request и approval gate. Issue-поля заполнены только при issueCreationStatus = CREATED.",
+            "if": {
+              "properties": { "actionType": { "const": "REPAIR_TEST" } },
+              "required": ["actionType"]
+            },
+            "then": {
+              "required": ["targetAgent", "taskType", "approvalStatus", "issueCreationStatus", "issueCreationError", "request", "issueUrl", "issueId", "issueTitle"],
+              "properties": {
+                "targetAgent": { "const": "TestGenerationAgent" },
+                "taskType": { "const": "AUTOTEST_FIX" },
+                "request": { "$ref": "request.schema.json#/$defs/autotestFix" }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "CREATED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": {
+                    "properties": {
+                      "issueUrl": { "type": "string", "format": "uri" },
+                      "issueId": { "type": "integer" },
+                      "issueTitle": { "type": "string", "minLength": 1 }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "issueUrl": { "type": "null" },
+                      "issueId": { "type": "null" },
+                      "issueTitle": { "type": "null" }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": { "approvalStatus": { "const": "PENDING" } },
+                    "required": ["approvalStatus"]
+                  },
+                  "then": { "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "CREATED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": { "properties": { "issueCreationError": { "type": "null" } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": { "properties": { "issueCreationError": { "type": "null" } } }
+                },
+                {
+                  "if": {
+                    "properties": { "approvalStatus": { "const": "REJECTED" } },
+                    "required": ["approvalStatus"]
+                  },
+                  "then": { "properties": { "issueCreationStatus": { "enum": ["NOT_REQUESTED", "FAILED"] } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "CREATING" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": { "properties": { "approvalStatus": { "const": "APPROVED" }, "issueCreationError": { "type": "null" } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "FAILED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": { "properties": { "approvalStatus": { "enum": ["APPROVED", "REJECTED"] }, "issueCreationError": { "type": "string", "minLength": 1 } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "CREATED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": { "properties": { "approvalStatus": { "const": "APPROVED" } } }
+                },
+                {
+                  "if": {
+                    "properties": { "issueCreationStatus": { "const": "NOT_REQUESTED" } },
+                    "required": ["issueCreationStatus"]
+                  },
+                  "then": {
+                    "properties": {
+                      "approvalStatus": { "enum": ["PENDING", "REJECTED"] }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "nextAction": {
+      "type": ["object", "null"],
+      "description": "Root nextAction: для INSUFFICIENT_DATA — COLLECT_EVIDENCE; для COMPLETED — агрегат ненулевых per-test actions в установленном приоритете, null если их нет, в том числе при непустом testResults[] (D1 §9.1.3, DEC-026, DEC-047); null также при FAILED/CANCELLED.",
+      "additionalProperties": false,
+      "required": ["actionType", "targetAgent", "requestRef"],
+      "properties": {
+        "actionType": {
+          "type": ["string", "null"],
+          "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE", null]
+        },
+        "targetAgent": { "type": ["string", "null"] },
+        "requestRef": { "type": ["string", "null"], "format": "uri", "description": "URI внешнего запроса/действия в опубликованном результате; это не внутренний ref активного хранилища." }
+      }
+    },
+    "missingInformation": {
+      "type": "array",
+      "description": "Общие пробелы документа (D1 §11).",
+      "items": { "$ref": "#/$defs/missingInformationItem" }
+    },
+    "testResults": {
+      "type": "array",
+      "description": "Результаты тестов очереди FAILED/PARTIAL/STOPPED, по одному элементу на уникальный testCaseId. При WAITING_FOR_DATA/CANCELLED включаются завершённые и уже начатые тесты; будущие, ещё не начатые тесты исключаются. Ожидаемый или прерванный тест представлен как IN_PROGRESS с неполной формой (DEC-021, DEC-026; согласование TD-01/STATE-01/RES-01/RES-02).",
+      "items": { "$ref": "#/$defs/testResult" }
+    }
+  },
+  "$defs": {
+    "evidenceRefs": {
+      "type": "array",
+      "items": {
+        "$ref": "evidence-ref.schema.json"
+      }
+    },
+    "confirmedCause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "summary", "evidenceRefs"],
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE"],
+          "description": "Конкретная категория отдельной подтверждённой причины."
+        },
+        "summary": { "type": "string", "minLength": 1 },
+        "evidenceRefs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/evidenceRefs/items" }
+        }
+      }
+    },
+    "missingInformationItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Отсутствующая информация с причиной. Для пропуска каждого непосредственно перечисленного необязательного attachment создаётся отдельная запись; required указывает его необходимость для проверки обязательных требований и не меняет статус валидации автоматически (D1 §11).",
+      "required": ["item", "reason"],
+      "properties": {
+        "item": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "required": { "type": ["boolean", "null"], "description": "Для пропущенного необязательного attachment: true, если он нужен для проверки обязательного требования; false, если не нужен; null, если обязательность неизвестна. Само значение не меняет статус валидации; он определяется достаточностью совокупных evidence (D1 §11)." },
+        "correlationId": { "type": ["string", "null"], "description": "Correlation ID, если доступен (D1 §11)." }
+      }
+    },
+    "stepRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "status", "timestamp"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "testResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "testCaseId",
+        "testCasePath",
+        "analysisStatus",
+        "validation",
+        "diagnosis",
+        "flakyAssessment",
+        "recommendations",
+        "missingInformation",
+        "nextAction",
+        "runs"
+      ],
+      "properties": {
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "testCasePath": { "type": ["string", "null"], "minLength": 1, "description": "Внешний locator TestCase относительно корня проекта: исходный locator из Summary Report либо найденный поиском путь; null, если входной locator отсутствовал и поиск не установил путь. Не является внутренним file ref от корня анализа." },
+        "analysisStatus": {
+          "type": "string",
+          "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "INSUFFICIENT_DATA", "FAILED"],
+          "description": "Статус анализа конкретного теста: 5 значений (DEC-037 п.7, DEC-040/OQ-18). Неуспешный Self-check после исчерпания повтора или терминальной проверки даёт per-test INSUFFICIENT_DATA и причину в missingInformation; очередь продолжается, root может быть COMPLETED. Для отсутствующего пригодного TestDescription применяются специальные правила DEC-047/048/049: terminal per-test outcome устанавливается только после пользовательского запроса, явного запуска Agent Layer-команды continue-with-fallback --analysis <analysisId> и полного успешного fallback-поиска по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата; ошибка/неполнота оставляет root WAITING_FOR_DATA. Если входной testCasePath отсутствует и полный поиск по TEST_CASE_PATH завершён без совпадения, применяется per-test INSUFFICIENT_DATA с validation INCONCLUSIVE, failureCategory UNKNOWN и nextAction COLLECT_EVIDENCE; ошибка/неполнота поиска не доказывает отсутствие TestCase. При WAITING_FOR_DATA или CANCELLED уже начатый незавершённый тест включается со статусом IN_PROGRESS и неполной формой ниже."
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "coverage"],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["VALIDATED", "NOT_VALIDATED", "INCONCLUSIVE", "NOT_PERFORMED"]
+            },
+            "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+          },
+          "allOf": [
+            {
+              "description": "При NOT_PERFORMED значение coverage = null (DEC-005 п.4, DEC-034 п.8).",
+              "if": {
+                "properties": { "status": { "const": "NOT_PERFORMED" } },
+                "required": ["status"]
+              },
+              "then": { "properties": { "coverage": { "type": "null" } } }
+            },
+            {
+              "description": "При статусе, отличном от NOT_PERFORMED, coverage обязателен (number).",
+              "if": {
+                "properties": { "status": { "not": { "const": "NOT_PERFORMED" } } },
+                "required": ["status"]
+              },
+              "then": { "properties": { "coverage": { "type": "number", "minimum": 0, "maximum": 1 } } }
+            }
+          ]
+        },
+        "diagnosis": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["failureCategory", "rootCause", "confirmedCauses", "expectedBehavior", "actualBehavior", "evidenceRefs", "alternativeHypotheses"],
+          "properties": {
+            "failureCategory": {
+              "type": "string",
+              "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", "MULTIPLE_ISSUES", "UNKNOWN"],
+                "description": "Одна из шести диагностических категорий. При MULTIPLE_ISSUES отдельные подтверждённые причины находятся в confirmedCauses, а rootCause равен null. При per-test INSUFFICIENT_DATA, возникшем из-за Self-check или недостаточности evidence, используется UNKNOWN; этот per-test исход не определяет root lifecycle status. При отсутствии пригодного TestDescription значение UNKNOWN используется только после пользовательского запроса и полного успешного fallback-поиска, явно запущенного командой Agent Layer continue-with-fallback --analysis <analysisId>, по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата (DEC-047/048/049). Полный успешный поиск по TEST_CASE_PATH без TestCase также использует UNKNOWN вместе с INSUFFICIENT_DATA, validation INCONCLUSIVE и COLLECT_EVIDENCE. Ошибка/неполнота любого поиска не доказывает отсутствие источника. Пока источник ожидается, terminal test result не формируется."
+            },
+            "rootCause": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["summary", "confidence", "status"],
+              "properties": {
+                "summary": { "type": "string", "minLength": 1 },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Некалиброванная ориентировочная оценка LLM в диапазоне 0..1, не являющаяся вероятностью; не используется для выбора failureCategory, приоритета причин или маршрута. Метод вычисления и калибровка контрактом не задаются."
+                },
+                "status": { "type": "string" }
+              }
+            },
+            "confirmedCauses": {
+              "type": "array",
+              "description": "Не менее двух отдельных причин при MULTIPLE_ISSUES; пустой массив для остальных категорий.",
+              "items": { "$ref": "#/$defs/confirmedCause" }
+            },
+            "expectedBehavior": { "type": ["string", "null"] },
+            "actualBehavior": { "type": ["string", "null"] },
+            "evidenceRefs": { "$ref": "#/$defs/evidenceRefs" },
+            "alternativeHypotheses": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["category", "summary", "evidenceRefs"],
+                "properties": {
+                  "category": { "type": "string" },
+                  "summary": { "type": "string", "minLength": 1 },
+                  "evidenceRefs": { "$ref": "#/$defs/evidenceRefs" }
+                }
+              }
+            }
+          },
+          "allOf": [
+            {
+              "description": "При MULTIPLE_ISSUES rootCause отсутствует, а confirmedCauses содержит минимум две причины.",
+              "if": {
+                "properties": { "failureCategory": { "const": "MULTIPLE_ISSUES" } },
+                "required": ["failureCategory"]
+              },
+              "then": {
+                "properties": {
+                  "rootCause": { "type": "null" },
+                  "confirmedCauses": { "minItems": 2 },
+                  "evidenceRefs": { "minItems": 1 }
+                }
+              }
+            },
+            {
+              "description": "Для категорий, отличных от MULTIPLE_ISSUES, confirmedCauses пуст.",
+              "if": {
+                "properties": { "failureCategory": { "not": { "const": "MULTIPLE_ISSUES" } } },
+                "required": ["failureCategory"]
+              },
+              "then": { "properties": { "confirmedCauses": { "maxItems": 0 } }
+              }
+            },
+            {
+              "description": "При UNKNOWN rootCause отсутствует.",
+              "if": {
+                "properties": { "failureCategory": { "const": "UNKNOWN" } },
+                "required": ["failureCategory"]
+              },
+              "then": { "properties": { "rootCause": { "type": "null" } } }
+            },
+            {
+              "description": "Одиночная установленная категория требует rootCause и evidence.",
+              "if": {
+                "properties": { "failureCategory": { "not": { "enum": ["UNKNOWN", "MULTIPLE_ISSUES"] } } },
+                "required": ["failureCategory"]
+              },
+              "then": {
+                "properties": {
+                  "rootCause": { "type": "object" },
+                  "evidenceRefs": { "minItems": 1 }
+                }
+              }
+            }
+          ]
+        },
+        "flakyAssessment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "evidenceRefs"],
+          "description": "В текущей модели — фиксированный NOT_ASSESSED (DEC-007 п.9, DEC-028).",
+          "properties": {
+            "status": { "type": "string", "const": "NOT_ASSESSED" },
+            "evidenceRefs": { "type": "array", "maxItems": 0 }
+          }
+        },
+        "recommendations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["priority", "action", "reason", "evidenceRefs", "actionType", "expectedOutcome", "ref"],
+            "properties": {
+              "priority": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] },
+              "action": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 },
+              "evidenceRefs": { "$ref": "#/$defs/evidenceRefs" },
+              "actionType": {
+                "type": "string",
+                "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE", "GENERATE_DESCRIPTION", "INVESTIGATE_SERVICE"],
+                "description": "D1 §10; task-backed recommendation actionType совпадает с tasks[].actionType. INVESTIGATE_SERVICE — только рекомендательное действие, не входит в матрицу маршрутизации (DEC-040/OQ-20)."
+              },
+              "expectedOutcome": { "type": "string", "minLength": 1, "description": "Ожидаемый результат рекомендации (D1 §10)." },
+              "taskRef": { "type": "string", "minLength": 1, "description": "Необязательно на уровне JSON Schema. Для task-backed рекомендации обязательно равно taskId связанной записи корневого tasks[]; у дополнительной диагностической рекомендации без связи отсутствует. Межмассивная кратность и согласованность проверяются Python Core после PUBLISH-ответа и до публикации (DEC-043)." },
+              "ref": { "type": ["string", "null"], "format": "uri", "description": "URI внешней ссылки рекомендации (например, GitLab Issue); не внутренний ref активного хранилища." }
+            }
+          }
+        },
+        "missingInformation": {
+          "type": "array",
+            "description": "Недостающая информация для теста; при IN_PROGRESS в root WAITING_FOR_DATA указывается причина ожидания TestDescription. При root CANCELLED причина отмены не добавляется в этот массив. Отсутствие пригодного TestDescription фиксируется в terminal per-test результате только после пользовательского запроса, явного запуска Agent Layer-команды continue-with-fallback --analysis <analysisId> и полного успешного fallback-поиска по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата (DEC-047/048/049); отсутствие TestCase — после полного поиска по TEST_CASE_PATH без совпадения.",
+          "items": { "$ref": "#/$defs/missingInformationItem" }
+        },
+        "nextAction": {
+          "type": ["object", "null"],
+            "description": "Индивидуальный маршрут теста. Для IN_PROGRESS значение null; для специального terminal outcome после полного успешного fallback-поиска, явно запущенного командой Agent Layer continue-with-fallback --analysis <analysisId>, по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата допустим null (DEC-047/048/049). Полный успешный поиск по TEST_CASE_PATH без TestCase использует COLLECT_EVIDENCE.",
+          "additionalProperties": false,
+          "required": ["actionType", "targetAgent", "requestRef"],
+          "properties": {
+            "actionType": {
+              "type": ["string", "null"],
+              "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE", null]
+            },
+            "targetAgent": { "type": ["string", "null"] },
+            "requestRef": { "type": ["string", "null"], "format": "uri", "description": "URI внешнего запроса/действия в опубликованном результате; это не внутренний ref активного хранилища." }
+          }
+        },
+        "runs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/stepRun" }
+        }
+      },
+      "allOf": [
+        {
+          "description": "Незавершённый тест в промежуточном/частичном результате: diagnosis отсутствует, validation не выполнялась, flakyAssessment не оценивался, рекомендации и маршрут не выдаются преждевременно; runs сохраняются из входного отчёта. Причина ожидания обязательна при root WAITING_FOR_DATA; при cancel missingInformation может быть пустым, поскольку причину задаёт root analysisStatus.",
+          "if": {
+            "properties": { "analysisStatus": { "const": "IN_PROGRESS" } },
+            "required": ["analysisStatus"]
+          },
+          "then": {
+            "properties": {
+              "validation": {
+                "properties": {
+                  "status": { "const": "NOT_PERFORMED" },
+                  "coverage": { "type": "null" }
+                }
+              },
+              "diagnosis": { "type": "null" },
+              "flakyAssessment": {
+                "properties": {
+                  "status": { "const": "NOT_ASSESSED" },
+                  "evidenceRefs": { "maxItems": 0 }
+                }
+              },
+              "recommendations": { "maxItems": 0 },
+              "nextAction": { "type": "null" }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "description": "При ожидании данных каждый уже начатый IN_PROGRESS testResult обязан указывать причину ожидания в missingInformation[].",
+      "if": {
+        "properties": { "analysisStatus": { "const": "WAITING_FOR_DATA" } },
+        "required": ["analysisStatus"]
+      },
+      "then": {
+        "properties": {
+          "testResults": {
+            "items": {
+              "if": {
+                "properties": { "analysisStatus": { "const": "IN_PROGRESS" } },
+                "required": ["analysisStatus"]
+              },
+              "then": {
+                "properties": { "missingInformation": { "minItems": 1 } }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "В root состояниях ожидания данных и отмены маршрутизация не предлагается.",
+      "if": {
+        "properties": {
+          "analysisStatus": { "enum": ["WAITING_FOR_DATA", "CANCELLED"] }
+        },
+        "required": ["analysisStatus"]
+      },
+      "then": {
+        "properties": { "nextAction": { "type": "null" } }
+      }
+    },
+    {
+      "description": "При root analysisStatus = INSUFFICIENT_DATA агрегированный nextAction = COLLECT_EVIDENCE (DEC-003/007/021/047); специальный per-test nextAction = null не изменяет это root rule.",
+      "if": {
+        "properties": { "analysisStatus": { "const": "INSUFFICIENT_DATA" } },
+        "required": ["analysisStatus"]
+      },
+      "then": {
+        "properties": {
+          "nextAction": {
+            "type": "object",
+            "properties": { "actionType": { "const": "COLLECT_EVIDENCE" } }
+          }
+        }
+      }
+    },
+    {
+      "description": "При analysisStatus = COMPLETED и пустом testResults[] — nextAction = null (DEC-026). При непустом массиве с одними null per-test actions nextAction также может быть null; агрегация ненулевых actions проверяется логикой (DEC-047).",
+      "if": {
+        "properties": {
+          "analysisStatus": { "const": "COMPLETED" },
+          "testResults": { "type": "array", "maxItems": 0 }
+        },
+        "required": ["analysisStatus", "testResults"]
+      },
+      "then": { "properties": { "nextAction": { "type": "null" } } }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "execution-analysis.schema.json",
+  "title": "TERA Execution Analysis",
+  "description": "Структура значения output.analysis шага ANALYZE_EXECUTION. Описывает наблюдаемое выполнение и первое значимое отклонение, но не классифицирует его причину.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["executionSummary", "firstSignificantDeviation"],
+  "properties": {
+    "executionSummary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Краткая сводка наблюдаемого выполнения, подтверждаемая evidenceRefs ответа."
+    },
+    "firstSignificantDeviation": {
+      "type": ["object", "null"],
+      "description": "Первое по порядку выполнения существенное расхождение expected/actual, подтверждённое evidence; это наблюдение, а не первопричина. null, если подтверждённое расхождение не установлено.",
+      "additionalProperties": false,
+      "required": ["description", "expectedBehavior", "actualBehavior", "evidenceRefs"],
+      "properties": {
+        "description": { "type": "string", "minLength": 1 },
+        "expectedBehavior": { "type": ["string", "null"] },
+        "actualBehavior": { "type": ["string", "null"] },
+        "evidenceRefs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "evidence-ref.schema.json" },
+          "description": "Evidence, если отклонение установлено; формат ссылки определяется общей схемой evidence-ref."
+        }
+      }
+    }
+  }
+}

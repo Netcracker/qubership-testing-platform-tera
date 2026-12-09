@@ -1,0 +1,574 @@
+{
+  "schemaVersion": "1.0",
+  "identity": {
+    "analysisId": "tera-analysis-001",
+    "testRunExecutionId": "execution-2026-001"
+  },
+  "status": "WAITING_FOR_DATA",
+  "createdAt": "2026-10-29T09:00:00Z",
+  "updatedAt": "2026-10-29T09:22:00Z",
+  "queue": {
+    "order": [
+      "TC_002_v001_CreateRca",
+      "TC_003_v001_CreateCustomer"
+    ],
+    "currentIndex": 1
+  },
+  "progress": {
+    "totalTests": 2,
+    "completedTests": 1,
+    "currentTestId": "TC_003_v001_CreateCustomer",
+    "currentStepId": "step-203",
+    "lastUpdatedAt": "2026-10-29T09:22:00Z"
+  },
+  "checkpoint": {
+    "checkpointId": "checkpoint-024",
+    "createdAt": "2026-10-29T09:22:00Z",
+    "activeTestCaseId": "TC_003_v001_CreateCustomer",
+    "activeStepId": "step-203",
+    "lastCompletedStepId": "step-202"
+  },
+  "orchestration": {
+    "workflowId": "flow-001",
+    "planStatus": "ACTIVE",
+    "updatedAt": "2026-10-29T09:22:00Z",
+    "steps": [
+      {
+        "stepId": "step-001",
+        "testCaseId": null,
+        "stepType": "PREPARE_SUMMARY",
+        "stepStatus": "COMPLETED",
+        "startedAt": "2026-10-29T09:00:00Z",
+        "completedAt": "2026-10-29T09:01:00Z",
+        "order": 1,
+        "dependencies": [],
+        "resultRef": "steps/step-001.json",
+        "inputRefs": [
+          "inputs/summary-test-run-report.json",
+          "inputs/manifest.json"
+        ],
+        "output": {},
+        "evidenceRefs": [],
+        "findings": [],
+        "missingInformation": [],
+        "error": null,
+        "stepCommitted": true
+      },
+      {
+        "stepId": "step-002",
+        "testCaseId": null,
+        "stepType": "PROCESS_TESTS",
+        "stepStatus": "IN_PROGRESS",
+        "startedAt": "2026-10-29T09:01:00Z",
+        "completedAt": null,
+        "order": 2,
+        "dependencies": [
+          "step-001"
+        ],
+        "resultRef": null,
+        "inputRefs": [],
+        "output": {},
+        "evidenceRefs": [],
+        "findings": [],
+        "missingInformation": [],
+        "error": null,
+        "stepCommitted": false
+      },
+      {
+        "stepId": "step-003",
+        "testCaseId": null,
+        "stepType": "PUBLISH",
+        "stepStatus": "PENDING",
+        "startedAt": null,
+        "completedAt": null,
+        "order": 3,
+        "dependencies": [
+          "step-002"
+        ],
+        "resultRef": null,
+        "inputRefs": [],
+        "output": {},
+        "evidenceRefs": [],
+        "findings": [],
+        "missingInformation": [],
+        "error": null,
+        "stepCommitted": false
+      }
+    ]
+  },
+  "tests": [
+    {
+      "testCaseId": "TC_002_v001_CreateRca",
+      "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+      "testDescriptionPath": "TestGeneration/tests/TestDesign/TC_002_v001_CreateRca-test-description.md",
+      "executionStatus": "FAILED",
+      "executionOrder": 1,
+      "analysisStatus": "COMPLETED",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 0.8
+      },
+      "inputs": {
+        "testCase": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+        "testDescription": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+        "testRunReport": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+        "testCaseDependencies": []
+      },
+      "workflow": {
+        "workflowId": "flow-100",
+        "planStatus": "COMPLETED",
+        "updatedAt": "2026-10-29T09:07:00Z",
+        "steps": [
+          {
+            "stepId": "step-101",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "TEST_RUN",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:01:00Z",
+            "completedAt": "2026-10-29T09:02:00Z",
+            "order": 1,
+            "dependencies": [],
+            "resultRef": "steps/step-101.json",
+            "inputRefs": [
+              "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json"
+            ],
+            "output": {
+              "inputRefs": [
+                "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-102",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "TEST_CASE",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:02:00Z",
+            "completedAt": "2026-10-29T09:03:00Z",
+            "order": 2,
+            "dependencies": [
+              "step-101"
+            ],
+            "resultRef": "steps/step-102.json",
+            "inputRefs": [
+              "steps/step-101.json",
+              "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+              "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts"
+            ],
+            "output": {
+              "inputRefs": [
+                "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+                "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-103",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "DESCRIPTION",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:03:00Z",
+            "completedAt": "2026-10-29T09:04:00Z",
+            "order": 3,
+            "dependencies": [
+              "step-102"
+            ],
+            "resultRef": "steps/step-103.json",
+            "inputRefs": [
+              "steps/step-102.json",
+              "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+              "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+              "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md"
+            ],
+            "output": {
+              "inputRefs": [
+                "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+                "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+                "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-104",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "VALIDATE_TEST_CASE",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:04:00Z",
+            "completedAt": "2026-10-29T09:05:00Z",
+            "order": 4,
+            "dependencies": [
+              "step-103"
+            ],
+            "resultRef": "steps/step-104.json",
+            "inputRefs": [
+              "steps/step-103.json"
+            ],
+            "output": {
+              "matrix": []
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-105",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "ANALYZE_EXECUTION",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:05:00Z",
+            "completedAt": "2026-10-29T09:06:00Z",
+            "order": 5,
+            "dependencies": [
+              "step-104"
+            ],
+            "resultRef": "steps/step-105.json",
+            "inputRefs": [
+              "steps/step-104.json"
+            ],
+            "output": {
+              "analysis": {
+                "executionSummary": "The test execution is captured in the report.",
+                "firstSignificantDeviation": null
+              }
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-106",
+            "testCaseId": "TC_002_v001_CreateRca",
+            "stepType": "CLASSIFY_FAILURE",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:06:00Z",
+            "completedAt": "2026-10-29T09:07:00Z",
+            "order": 6,
+            "dependencies": [
+              "step-105"
+            ],
+            "resultRef": "steps/step-106.json",
+            "inputRefs": [
+              "steps/step-105.json"
+            ],
+            "output": {
+              "diagnosis": {
+                "failureCategory": "UNKNOWN",
+                "rootCause": null,
+                "confirmedCauses": [],
+                "evidenceRefs": [],
+                "alternativeHypotheses": []
+              }
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          }
+        ]
+      },
+      "checkpoint": {
+        "checkpointId": "checkpoint-102",
+        "createdAt": "2026-10-29T09:03:00Z",
+        "testCaseId": "TC_002_v001_CreateRca",
+        "lastCompletedStepId": "step-106",
+        "resumeFromStepId": null
+      },
+      "progress": {
+        "totalSteps": 6,
+        "completedSteps": 6,
+        "currentStepId": null,
+        "lastUpdatedAt": "2026-10-29T09:03:00Z"
+      },
+      "runs": [
+        {
+          "runId": "e30e846b-5192-48da-b60d-5e4df3a35d32",
+          "status": "FAILED",
+          "timestamp": "2026-11-02T13:39:59Z"
+        }
+      ],
+      "error": null
+    },
+    {
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "testCasePath": "tests/TestScenario/CreateCustomer.spec.ts",
+      "testDescriptionPath": "",
+      "executionStatus": "FAILED",
+      "executionOrder": 2,
+      "analysisStatus": "IN_PROGRESS",
+      "validation": {
+        "status": "NOT_PERFORMED",
+        "coverage": null
+      },
+      "inputs": {
+        "testCase": "inputs/tests/TC_003_v001_CreateCustomer/testCase/tests/TestScenario/CreateCustomer.spec.ts",
+        "testDescription": null,
+        "testRunReport": "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json",
+        "testCaseDependencies": []
+      },
+      "workflow": {
+        "workflowId": "flow-200",
+        "planStatus": "ACTIVE",
+        "updatedAt": "2026-10-29T09:22:00Z",
+        "steps": [
+          {
+            "stepId": "step-201",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "TEST_RUN",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:10:00Z",
+            "completedAt": "2026-10-29T09:11:00Z",
+            "order": 1,
+            "dependencies": [],
+            "resultRef": "steps/step-201.json",
+            "inputRefs": [
+              "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json"
+            ],
+            "output": {
+              "inputRefs": [
+                "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-202",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "TEST_CASE",
+            "stepStatus": "COMPLETED",
+            "startedAt": "2026-10-29T09:11:00Z",
+            "completedAt": "2026-10-29T09:12:00Z",
+            "order": 2,
+            "dependencies": [
+              "step-201"
+            ],
+            "resultRef": "steps/step-202.json",
+            "inputRefs": [
+              "steps/step-201.json",
+              "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json",
+              "inputs/tests/TC_003_v001_CreateCustomer/testCase/tests/TestScenario/CreateCustomer.spec.ts"
+            ],
+            "output": {
+              "inputRefs": [
+                "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json",
+                "inputs/tests/TC_003_v001_CreateCustomer/testCase/tests/TestScenario/CreateCustomer.spec.ts"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": true
+          },
+          {
+            "stepId": "step-203",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "DESCRIPTION",
+            "stepStatus": "WAITING_FOR_DATA",
+            "startedAt": "2026-10-29T09:12:00Z",
+            "completedAt": null,
+            "order": 3,
+            "dependencies": [
+              "step-202"
+            ],
+            "resultRef": null,
+            "inputRefs": [
+              "steps/step-202.json",
+              "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json",
+              "inputs/tests/TC_003_v001_CreateCustomer/testCase/tests/TestScenario/CreateCustomer.spec.ts"
+            ],
+            "output": {
+              "missingInputs": [
+                "testDescription"
+              ]
+            },
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [
+              {
+                "item": "testDescription",
+                "reason": "The test input resolver did not provide this file.",
+                "required": true,
+                "correlationId": null
+              }
+            ],
+            "error": null,
+            "stepCommitted": false
+          },
+          {
+            "stepId": "step-204",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "VALIDATE_TEST_CASE",
+            "stepStatus": "PENDING",
+            "startedAt": null,
+            "completedAt": null,
+            "order": 4,
+            "dependencies": [
+              "step-203"
+            ],
+            "resultRef": null,
+            "inputRefs": [],
+            "output": {},
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": false
+          },
+          {
+            "stepId": "step-205",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "ANALYZE_EXECUTION",
+            "stepStatus": "PENDING",
+            "startedAt": null,
+            "completedAt": null,
+            "order": 5,
+            "dependencies": [
+              "step-204"
+            ],
+            "resultRef": null,
+            "inputRefs": [],
+            "output": {},
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": false
+          },
+          {
+            "stepId": "step-206",
+            "testCaseId": "TC_003_v001_CreateCustomer",
+            "stepType": "CLASSIFY_FAILURE",
+            "stepStatus": "PENDING",
+            "startedAt": null,
+            "completedAt": null,
+            "order": 6,
+            "dependencies": [
+              "step-205"
+            ],
+            "resultRef": null,
+            "inputRefs": [],
+            "output": {},
+            "evidenceRefs": [],
+            "findings": [],
+            "missingInformation": [],
+            "error": null,
+            "stepCommitted": false
+          }
+        ]
+      },
+      "checkpoint": {
+        "checkpointId": "checkpoint-202",
+        "createdAt": "2026-10-29T09:22:00Z",
+        "testCaseId": "TC_003_v001_CreateCustomer",
+        "lastCompletedStepId": "step-202",
+        "resumeFromStepId": "step-203"
+      },
+      "progress": {
+        "totalSteps": 6,
+        "completedSteps": 2,
+        "currentStepId": "step-203",
+        "lastUpdatedAt": "2026-10-29T09:22:00Z"
+      },
+      "runs": [
+        {
+          "runId": "bfccf1dc-9cdf-4acd-8b58-e8c9a2670947",
+          "status": "FAILED",
+          "timestamp": "2026-11-02T14:04:39Z"
+        }
+      ],
+      "error": null
+    }
+  ],
+  "inputs": {
+    "manifestRef": "inputs/manifest.json",
+    "summaryTestRunReport": {
+      "ref": "inputs/summary-test-run-report.json",
+      "capturedAt": "2026-10-29T09:00:00Z",
+      "hash": "sha256:1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+    },
+    "tests": {
+      "TC_002_v001_CreateRca": {
+        "testCase": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+        "testDescription": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+        "testRunReport": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+        "testCaseDependencies": [],
+        "hashes": {
+          "testCase": "sha256:abc123abc123abc123abc123abc123abc123abc123abc123abc123abc123abcd",
+          "testDescription": "sha256:def456def456def456def456def456def456def456def456def456def456def4",
+          "testRunReport": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "testCaseDependencies": []
+        }
+      },
+      "TC_003_v001_CreateCustomer": {
+        "testCase": "inputs/tests/TC_003_v001_CreateCustomer/testCase/tests/TestScenario/CreateCustomer.spec.ts",
+        "testDescription": null,
+        "testRunReport": "inputs/tests/TC_003_v001_CreateCustomer/testRunReport/test-run-report.json",
+        "testCaseDependencies": [],
+        "hashes": {
+          "testCase": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "testDescription": null,
+          "testRunReport": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "testCaseDependencies": []
+        }
+      }
+    }
+  },
+  "runContext": {
+    "CLOUD_ENABLE": false,
+    "configHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "opencodeHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "schemaVersion": "1.0"
+  },
+  "artifacts": [
+    {
+      "artifactId": "artifact-step-001",
+      "artifactType": "STEP_RESULT",
+      "ref": "steps/step-001.json",
+      "testCaseId": null,
+      "createdAt": "2026-10-29T09:01:00Z",
+      "producerStepId": "step-001"
+    },
+    {
+      "artifactId": "artifact-step-102",
+      "artifactType": "STEP_RESULT",
+      "ref": "steps/step-102.json",
+      "testCaseId": "TC_002_v001_CreateRca",
+      "createdAt": "2026-10-29T09:03:00Z",
+      "producerStepId": "step-102"
+    }
+  ],
+  "tasks": [],
+  "resume": {
+    "allowed": true,
+    "reason": "Ожидание обязательного TestDescription на шаге DESCRIPTION; после его получения тот же анализ продолжит подготовку, затем проверку и анализ теста.",
+    "resumeFromTestCaseId": "TC_003_v001_CreateCustomer",
+    "resumeFromStepId": "step-203",
+    "lastResumeAt": null,
+    "invalidatedSteps": []
+  },
+  "error": null
+}

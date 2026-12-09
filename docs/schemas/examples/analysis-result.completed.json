@@ -1,0 +1,228 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "analysis-789",
+  "testRunExecutionId": "exec-123",
+  "analysisStatus": "COMPLETED",
+  "tasks": [
+    {
+      "taskId": "b13d",
+      "testCaseId": "TC_002_v001_CreateRca",
+      "actionType": "REPAIR_TEST",
+      "targetAgent": "TestGenerationAgent",
+      "taskType": "AUTOTEST_FIX",
+      "approvalStatus": "PENDING",
+      "issueCreationStatus": "NOT_REQUESTED",
+      "issueCreationError": null,
+      "request": {
+        "taskId": "b13d",
+        "taskType": "AUTOTEST_FIX",
+        "description": "Investigate and fix the autotest failure.",
+        "timestamp": "2026-11-05T09:03:00Z",
+        "context": {
+          "testCaseId": "TC_002_v001_CreateRca",
+          "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+          "testRunExecutionId": "exec-123",
+          "failureSummary": "Expected HTTP 201 but the assertion does not verify the status code.",
+          "testDescription": "Verify that a valid RCA request returns HTTP 201 and the identifier is returned."
+        }
+      },
+      "issueUrl": null,
+      "issueId": null,
+      "issueTitle": null,
+      "createdAt": "2026-11-05T09:03:00Z"
+    },
+    {
+      "taskId": "description-task-001",
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "actionType": "GENERATE_DESCRIPTION",
+      "targetAgent": "TestDesignGenerationAgent",
+      "taskType": "TEST_DESCRIPTION_GENERATION",
+      "approvalStatus": "PENDING",
+      "request": {
+        "taskId": "description-task-001",
+        "taskType": "TEST_DESCRIPTION_GENERATION",
+        "description": "Generate TestDescription for an existing autotest using reverse generation.",
+        "timestamp": "2026-11-05T09:12:00Z",
+        "context": {
+          "testCaseId": "TC_003_v001_CreateCustomer",
+          "testRunExecutionId": "exec-123"
+        }
+      },
+      "issueUrl": null,
+      "issueId": null,
+      "issueTitle": null,
+      "createdAt": "2026-11-05T09:12:00Z"
+    }
+  ],
+  "nextAction": {
+    "actionType": "REPAIR_TEST",
+    "targetAgent": "TestGenerationAgent",
+    "requestRef": null
+  },
+  "missingInformation": [],
+  "testResults": [
+    {
+      "testCaseId": "TC_002_v001_CreateRca",
+      "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+      "analysisStatus": "COMPLETED",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 0.8
+      },
+      "diagnosis": {
+        "failureCategory": "AUTO_TEST_ISSUE",
+        "rootCause": {
+          "summary": "The assertion expected HTTP 201 but the response status was not verified.",
+          "confidence": 0.87,
+          "status": "SUPPORTED"
+        },
+        "confirmedCauses": [],
+        "expectedBehavior": "The postpaid billing account is created and its identifier is returned.",
+        "actualBehavior": "The test does not assert the HTTP status code of the account creation call.",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" },
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000002", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts", "location": "lines:124-127" }
+        ],
+        "alternativeHypotheses": [
+          {
+            "category": "UNKNOWN",
+            "summary": "The request may have failed because of invalid test data.",
+            "evidenceRefs": [
+              { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" }
+            ]
+          }
+        ]
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [
+        {
+          "priority": "HIGH",
+          "action": "Review the prepared AUTOTEST_FIX request and confirm whether TERA should create a GitLab Issue to add an explicit assertion that the account creation call returns HTTP 201.",
+          "reason": "The test-description requires verifying the created billing account; GitLab Issue creation requires user confirmation after analysis completes.",
+          "evidenceRefs": [
+            { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000003", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md", "location": "lines:1-12" }
+          ],
+          "actionType": "REPAIR_TEST",
+          "expectedOutcome": "The test explicitly asserts HTTP 201 and passes once the autotest is repaired.",
+          "taskRef": "b13d",
+          "ref": null
+        }
+      ],
+      "missingInformation": [],
+      "nextAction": {
+        "actionType": "REPAIR_TEST",
+        "targetAgent": "TestGenerationAgent",
+        "requestRef": null
+      },
+      "runs": [
+        {
+          "runId": "e30e846b-5192-48da-b60d-5e4df3a35d32",
+          "status": "FAILED",
+          "timestamp": "2026-11-02T13:39:59Z"
+        }
+      ]
+    },
+    {
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "testCasePath": "tests/TestScenario/CreateCustomer.spec.ts",
+      "analysisStatus": "INSUFFICIENT_DATA",
+      "validation": {
+        "status": "NOT_PERFORMED",
+        "coverage": null
+      },
+      "diagnosis": {
+        "failureCategory": "UNKNOWN",
+        "rootCause": null,
+        "confirmedCauses": [],
+        "expectedBehavior": null,
+        "actualBehavior": null,
+        "evidenceRefs": [],
+        "alternativeHypotheses": []
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [
+        {
+          "priority": "HIGH",
+          "action": "After reviewing and approving the prepared request, manually submit it to TestDesignGenerationAgent to generate a TestDescription for this test case.",
+          "reason": "No suitable TestDescription was obtained after the user request and permitted fallback search; TERA prepared a generation task for user review.",
+          "evidenceRefs": [],
+          "actionType": "GENERATE_DESCRIPTION",
+          "expectedOutcome": "A TestDescription linked to this test case is generated and available for a future analysis.",
+          "taskRef": "description-task-001",
+          "ref": null
+        }
+      ],
+      "missingInformation": [
+        {
+          "item": "TestDescription",
+          "reason": "No suitable TestDescription was obtained after the user request and permitted fallback search; a generation task is included in the report."
+        }
+      ],
+      "nextAction": null,
+      "runs": [
+        {
+          "runId": "bfccf1dc-9cdf-4acd-8b58-e8c9a2670947",
+          "status": "FAILED",
+          "timestamp": "2026-11-02T14:04:39Z"
+        }
+      ]
+    },
+    {
+      "testCaseId": "TC_004_v001_UpdateCustomer",
+      "testCasePath": "tests/TestScenario/UpdateCustomer.spec.ts",
+      "analysisStatus": "INSUFFICIENT_DATA",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 0.9
+      },
+      "diagnosis": {
+        "failureCategory": "UNKNOWN",
+        "rootCause": null,
+        "confirmedCauses": [],
+        "expectedBehavior": null,
+        "actualBehavior": null,
+        "evidenceRefs": [],
+        "alternativeHypotheses": []
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [
+        {
+          "priority": "HIGH",
+          "action": "Collect additional evidence needed to support a reliable failure diagnosis.",
+          "reason": "Self-check failed after the permitted retry because the available evidence does not support the diagnosis.",
+          "evidenceRefs": [],
+          "actionType": "COLLECT_EVIDENCE",
+          "expectedOutcome": "Additional evidence enables a supported diagnosis.",
+          "ref": null
+        }
+      ],
+      "missingInformation": [
+        {
+          "item": "Self-check",
+          "reason": "ROOT_CAUSE_EVIDENCE failed after the permitted retry; the diagnosis could not be substantiated from available evidence."
+        }
+      ],
+      "nextAction": {
+        "actionType": "COLLECT_EVIDENCE",
+        "targetAgent": null,
+        "requestRef": null
+      },
+      "runs": [
+        {
+          "runId": "3ff0f87a-70da-4a1a-a867-543fe6955b78",
+          "status": "FAILED",
+          "timestamp": "2026-11-02T14:10:00Z"
+        }
+      ]
+    }
+  ]
+}

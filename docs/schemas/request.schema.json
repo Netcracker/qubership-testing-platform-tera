@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "request.schema.json",
+  "title": "TERA Request to External Agent",
+  "description": "Структурированный запрос к внешнему агенту. Ветка определяется taskType: AUTOTEST_FIX (D3 §4), TEST_DESCRIPTION_GENERATION (D4 §4; объект tasks[].request в analysis_result.json и ручная передача после approval, DEC-042), TRIAGE_SOLUTION_ISSUE (файл tasks/{taskId}.request.json в активном хранилище, D5 §4; DEC-040/OQ-12, OQ-21).",
+  "oneOf": [
+    { "$ref": "#/$defs/autotestFix" },
+    { "$ref": "#/$defs/testDescriptionGeneration" },
+    { "$ref": "#/$defs/triageSolutionIssue" }
+  ],
+  "$defs": {
+    "autotestFix": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Запрос на исправление автотеста (REPAIR_TEST → AUTOTEST_FIX), D3 §4.",
+      "required": ["taskId", "taskType", "description", "timestamp", "context"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "AUTOTEST_FIX" },
+        "description": { "type": "string", "minLength": 1 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCaseId", "testCasePath", "testRunExecutionId", "failureSummary"],
+          "properties": {
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "testCasePath": { "type": "string", "minLength": 1 },
+            "testRunExecutionId": { "type": "string", "minLength": 1 },
+            "failureSummary": { "type": "string", "minLength": 1 },
+            "testDescription": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "testDescriptionGeneration": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Запрос на генерацию test-description (GENERATE_DESCRIPTION → TEST_DESCRIPTION_GENERATION), D4 §4; может быть встроен в analysis_result.json.tasks[].request (DEC-042).",
+      "required": ["taskId", "taskType", "description", "timestamp", "context"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "TEST_DESCRIPTION_GENERATION" },
+        "description": { "type": "string", "minLength": 1 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCaseId", "testRunExecutionId"],
+          "properties": {
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "testRunExecutionId": { "type": "string", "minLength": 1 },
+            "testRunReportUrl": { "type": ["string", "null"], "format": "uri" },
+            "testSourceUrl": { "type": ["string", "null"], "format": "uri" }
+          }
+        }
+      }
+    },
+    "triageSolutionIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Запрос на triage suspected solution issue (TRIAGE_SOLUTION_ISSUE), D5 §4; DEC-040/OQ-12, OQ-21. Канал — активное хранилище (tasks/{taskId}.request.json).",
+      "required": ["taskId", "taskType", "description", "timestamp", "context"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "TRIAGE_SOLUTION_ISSUE" },
+        "description": { "type": "string", "minLength": 1 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCaseId", "testCasePath", "testRunExecutionId", "failureSummary"],
+          "properties": {
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "testCasePath": { "type": "string", "minLength": 1 },
+            "testRunExecutionId": { "type": "string", "minLength": 1 },
+            "failureSummary": { "type": "string", "minLength": 1 },
+            "testDescription": { "type": ["string", "null"] },
+            "evidenceRefs": {
+              "type": "array",
+              "items": {
+                "$ref": "evidence-ref.schema.json"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

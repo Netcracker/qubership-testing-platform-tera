@@ -1,0 +1,104 @@
+{
+  "stepId": "step-publish-001",
+  "stepType": "PUBLISH",
+  "output": {
+    "analysisResult": {
+      "schemaVersion": "1.0",
+      "analysisId": "analysis-789",
+      "testRunExecutionId": "exec-123",
+      "analysisStatus": "COMPLETED",
+      "tasks": [
+        {
+          "taskId": "repair-task-001",
+          "testCaseId": "TC_002_v001_CreateRca",
+          "actionType": "REPAIR_TEST",
+          "targetAgent": "TestGenerationAgent",
+          "taskType": "AUTOTEST_FIX",
+          "approvalStatus": "PENDING",
+          "issueCreationStatus": "NOT_REQUESTED",
+          "issueCreationError": null,
+          "request": {
+            "taskId": "repair-task-001",
+            "taskType": "AUTOTEST_FIX",
+            "description": "Add an explicit assertion for the expected HTTP 201 response.",
+            "timestamp": "2026-12-02T10:00:00Z",
+            "context": {
+              "testCaseId": "TC_002_v001_CreateRca",
+              "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+              "testRunExecutionId": "exec-123",
+              "failureSummary": "The test does not assert the required HTTP status."
+            }
+          },
+          "issueUrl": null,
+          "issueId": null,
+          "issueTitle": null,
+          "createdAt": "2026-12-02T10:00:00Z"
+        }
+      ],
+      "nextAction": {
+        "actionType": "REPAIR_TEST",
+        "targetAgent": "TestGenerationAgent",
+        "requestRef": null
+      },
+      "missingInformation": [],
+      "testResults": [
+        {
+          "testCaseId": "TC_002_v001_CreateRca",
+          "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+          "analysisStatus": "COMPLETED",
+          "validation": { "status": "VALIDATED", "coverage": 0.8 },
+          "diagnosis": {
+            "failureCategory": "AUTO_TEST_ISSUE",
+            "rootCause": {
+              "summary": "The test does not assert the required HTTP status.",
+              "confidence": 0.87,
+              "status": "SUPPORTED"
+            },
+            "confirmedCauses": [],
+            "expectedBehavior": "The request returns HTTP 201.",
+            "actualBehavior": "The test does not verify the HTTP response status.",
+            "evidenceRefs": [
+              {
+                "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001",
+                "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+                "location": "json-pointer:/steps/11"
+              }
+            ],
+            "alternativeHypotheses": []
+          },
+          "flakyAssessment": { "status": "NOT_ASSESSED", "evidenceRefs": [] },
+          "recommendations": [
+            {
+              "priority": "HIGH",
+              "action": "Add an explicit assertion for the expected HTTP 201 response.",
+              "reason": "The test currently does not verify the required response status.",
+              "evidenceRefs": [
+                {
+                  "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001",
+                  "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+                  "location": "json-pointer:/steps/11"
+                }
+              ],
+              "actionType": "REPAIR_TEST",
+              "expectedOutcome": "The test verifies HTTP 201 and passes when the behavior is correct.",
+              "taskRef": "repair-task-001",
+              "ref": null
+            }
+          ],
+          "missingInformation": [],
+          "nextAction": {
+            "actionType": "REPAIR_TEST",
+            "targetAgent": "TestGenerationAgent",
+            "requestRef": null
+          },
+          "runs": [
+            { "runId": "run-001", "status": "FAILED", "timestamp": "2026-11-02T13:39:59Z" }
+          ]
+        }
+      ]
+    }
+  },
+  "evidenceRefs": [],
+  "missingInformation": [],
+  "error": null
+}

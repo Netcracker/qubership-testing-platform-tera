@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "analysis-waiting-001",
+  "testRunExecutionId": "exec-2026-001",
+  "analysisStatus": "WAITING_FOR_DATA",
+  "tasks": [],
+  "nextAction": null,
+  "missingInformation": [],
+  "testResults": [
+    {
+      "testCaseId": "TC_002_v001_CreateRca",
+      "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+      "analysisStatus": "COMPLETED",
+      "validation": {
+        "status": "VALIDATED",
+        "coverage": 0.8
+      },
+      "diagnosis": {
+        "failureCategory": "UNKNOWN",
+        "rootCause": null,
+        "confirmedCauses": [],
+        "expectedBehavior": null,
+        "actualBehavior": null,
+        "evidenceRefs": [],
+        "alternativeHypotheses": []
+      },
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [],
+      "missingInformation": [],
+      "nextAction": null,
+      "runs": [
+        {
+          "runId": "run-completed-001",
+          "status": "FAILED",
+          "timestamp": "2026-11-26T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "testCasePath": "tests/TestScenario/CreateCustomer.spec.ts",
+      "analysisStatus": "IN_PROGRESS",
+      "validation": {
+        "status": "NOT_PERFORMED",
+        "coverage": null
+      },
+      "diagnosis": null,
+      "flakyAssessment": {
+        "status": "NOT_ASSESSED",
+        "evidenceRefs": []
+      },
+      "recommendations": [],
+      "missingInformation": [
+        {
+          "item": "TestDescription",
+          "reason": "Ожидается получение и проверка пригодного TestDescription перед продолжением анализа.",
+          "required": true,
+          "correlationId": null
+        }
+      ],
+      "nextAction": null,
+      "runs": [
+        {
+          "runId": "run-waiting-001",
+          "status": "FAILED",
+          "timestamp": "2026-11-26T10:15:00Z"
+        }
+      ]
+    }
+  ]
+}
