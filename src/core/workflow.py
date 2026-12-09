@@ -2588,9 +2588,12 @@ class WorkflowRunner:
             row.get("mandatory") is None for row in matrix
         ):
             status = "INCONCLUSIVE"
-        elif mandatory and all(
-            row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in mandatory
-        ) or not mandatory and all(row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in matrix):
+        elif (
+            mandatory
+            and all(row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in mandatory)
+            or not mandatory
+            and all(row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in matrix)
+        ):
             status = "VALIDATED"
         else:
             status = "INCONCLUSIVE"
