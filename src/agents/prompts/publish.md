@@ -2,26 +2,36 @@
 
 ## Задача
 
-Сформируй полный объект `analysis_result.json` по уже сохранённым результатам workflow, переданному целевому lifecycle status и текущему состоянию анализа/задач. Не запускай повторно диагностику и не добавляй факты, отсутствующие во входном контексте.
+Сформируй полный объект `analysis_result.json` по уже сохранённым результатам workflow, переданному целевому lifecycle status и текущему состоянию
+анализа/задач. Не запускай повторно диагностику и не добавляй факты, отсутствующие во входном контексте.
 
 ## Вход
 
-Python Core передаёт подготовленный контекст с `analysisId`, `testRunExecutionId`, `targetAnalysisStatus`, committed-результатами тестов и runs в порядке очереди, evidence, validation, diagnosis, missing information, подготовленными задачами и актуальными результатами уже выполненных side-effect операций. Внутренние refs заранее разрешены Python Core. Используй только переданное содержимое; не открывай файлы или refs и не обращайся к MCP.
+Python Core передаёт подготовленный контекст с `analysisId`, `testRunExecutionId`, `targetAnalysisStatus`, committed-результатами тестов и runs в
+порядке очереди, evidence, validation, diagnosis, missing information, подготовленными задачами и актуальными результатами уже выполненных side-effect
+операций. Внутренние refs заранее разрешены Python Core. Используй только переданное содержимое; не открывай файлы или refs и не обращайся к MCP.
 
 ## Правила формирования
 
-1. Сформируй полный объект по `docs/schemas/analysis-result.schema.json`. `analysisStatus` должен совпадать с `targetAnalysisStatus`; сохраняй идентификаторы, порядок очереди и committed-факты.
-2. Сохраняй per-test validation, diagnosis, evidence, missing information и runs без пересчёта, если они переданы во входном контексте. Не меняй `validation.status`/`coverage`, не подменяй diagnosis и не создавай evidence.
-3. При `WAITING_FOR_DATA` и `CANCELLED` включай только завершённые и уже начатые тесты очереди; будущие тесты не включай. Для начатого, но незавершённого теста используй разрешённую схемой неполную форму `IN_PROGRESS`.
-4. Формируй `tasks[]`, рекомендации и `nextAction` по требованиям D1 и текущему state. Каждой задаче должна соответствовать ровно одна task-backed рекомендация того же теста с совпадающими `taskRef` и `actionType`. Не меняй состояние задачи и не инициируй внешние операции.
-5. Для `REPAIR_TEST` отражай переданные `approvalStatus`, `issueCreationStatus`, безопасную ошибку и подтверждённые данные Issue. При повторной публикации после решения пользователя используй обновлённый state; не повторяй `create_issue` и не запускай диагностические этапы.
-6. Соблюдай матрицу `failureCategory → nextAction`, специальные исходы, правила агрегирования root `nextAction` и ограничения текущего lifecycle status. Не выводи корневое действие из `GENERATE_DESCRIPTION`, если требования определяют его как report task, а не маршрут.
+1. Сформируй полный объект по `docs/schemas/analysis-result.schema.json`. `analysisStatus` должен совпадать с `targetAnalysisStatus`; сохраняй
+   идентификаторы, порядок очереди и committed-факты.
+2. Сохраняй per-test validation, diagnosis, evidence, missing information и runs без пересчёта, если они переданы во входном контексте. Не меняй
+   `validation.status`/`coverage`, не подменяй diagnosis и не создавай evidence.
+3. При `WAITING_FOR_DATA` и `CANCELLED` включай только завершённые и уже начатые тесты очереди; будущие тесты не включай. Для начатого, но
+   незавершённого теста используй разрешённую схемой неполную форму `IN_PROGRESS`.
+4. Формируй `tasks[]`, рекомендации и `nextAction` по требованиям D1 и текущему state. Каждой задаче должна соответствовать ровно одна task-backed
+   рекомендация того же теста с совпадающими `taskRef` и `actionType`. Не меняй состояние задачи и не инициируй внешние операции.
+5. Для `REPAIR_TEST` отражай переданные `approvalStatus`, `issueCreationStatus`, безопасную ошибку и подтверждённые данные Issue. При повторной
+   публикации после решения пользователя используй обновлённый state; не повторяй `create_issue` и не запускай диагностические этапы.
+6. Соблюдай матрицу `failureCategory → nextAction`, специальные исходы, правила агрегирования root `nextAction` и ограничения текущего lifecycle
+   status. Не выводи корневое действие из `GENERATE_DESCRIPTION`, если требования определяют его как report task, а не маршрут.
 7. Человекочитаемые поля результата формируй на английском языке согласно DEC-001. Не изменяй машинные идентификаторы и enum-значения.
 8. В переиспользуемых evidence сохраняй исходные `evidenceId`, `sourceRef`, `location` и `sourceHash`. Не придумывай ссылки или новые ID.
 
 ## Формат ответа
 
-Верни только JSON-объект по `docs/schemas/llm-stage-response.schema.json`, без Markdown и текста вне JSON. Верхний уровень должен содержать `stepType = PUBLISH`, `output.analysisResult` с полным объектом `analysis_result.json`, а также массивы `evidenceRefs` и `missingInformation`.
+Верни только JSON-объект по `docs/schemas/llm-stage-response.schema.json`, без Markdown и текста вне JSON. Верхний уровень должен содержать
+`stepType = PUBLISH`, `output.analysisResult` с полным объектом `analysis_result.json`, а также массивы `evidenceRefs` и `missingInformation`.
 
 Структурный пример формы (значения результата должны быть построены по фактическому входу):
 
@@ -45,4 +55,5 @@ Python Core передаёт подготовленный контекст с `a
 }
 ```
 
-Не добавляй `stepId` или `error`: это не поля прямого ответа LLM. Python Core валидирует envelope, полный `analysisResult`, lifecycle и межполевые инварианты. Если ответ не проходит проверку, Core отклоняет его и не исправляет.
+Не добавляй `stepId` или `error`: это не поля прямого ответа LLM. Python Core валидирует envelope, полный `analysisResult`, lifecycle и межполевые
+инварианты. Если ответ не проходит проверку, Core отклоняет его и не исправляет.
