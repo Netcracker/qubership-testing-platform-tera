@@ -4,13 +4,13 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 from urllib.parse import quote
 
 from src.config.config import Config
 from src.core.workflow import InputFile
-from src.sources.adapters import S3ObjectNotFoundError
+from src.sources.adapters import S3ObjectNotFoundError, _locator_scheme
 from src.sources.test_input_resolver import (
     AllureGitLabTestInputResolver,
     TestInputResolutionError,
@@ -39,7 +39,8 @@ class FakeHttp:
 
 class AllureGitLabResolverTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(self.temporary_directory.cleanup)
         root = Path(self.temporary_directory.name)
         self.config_path = root / "config.yaml"
@@ -72,8 +73,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
 
     def test_http_test_run_search_uses_run_root_for_nested_summary(self) -> None:
         summary_url = (
-            "https://results.example.test/run/email-notification-generated/"
-            "email-notification-results-generated.json"
+            "https://results.example.test/run/email-notification-generated/email-notification-results-generated.json"
         )
         allure_directory = "https://results.example.test/run/allure-results/"
         report_url = allure_directory + "one-result.json"
@@ -85,9 +85,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             }
         )
 
-        result = self._resolver(http).resolve(
-            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
-        )
+        result = self._resolver(http).resolve({"test_name": "Test case"}, {"_tera_summary_source": summary_url})
 
         self.assertEqual(result["testRunReport"].source_locator, report_url)
         self.assertEqual(http.requests[0][0], allure_directory)
@@ -104,9 +102,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             }
         )
 
-        result = self._resolver(http).resolve(
-            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
-        )
+        result = self._resolver(http).resolve({"test_name": "Test case"}, {"_tera_summary_source": summary_url})
 
         self.assertEqual(result["testRunReport"].source_locator, report_url)
         self.assertEqual(http.requests[0][0], allure_directory)
@@ -135,8 +131,6 @@ class AllureGitLabResolverTests(unittest.TestCase):
             def __call__(self, locator, headers, timeout):
                 del headers, timeout
                 self.requests.append(locator)
-                from src.sources.test_input_resolver import TestInputResolutionError
-
                 raise TestInputResolutionError("missing")
 
         http = MissingHttp()
@@ -162,9 +156,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             summary.write_text("{}", encoding="utf-8")
             allure = root / "allure-results"
             allure.mkdir()
-            (allure / "matching-result.json").write_text(
-                json.dumps({"name": "Expected"}), encoding="utf-8"
-            )
+            (allure / "matching-result.json").write_text(json.dumps({"name": "Expected"}), encoding="utf-8")
             resolver = self._resolver(FakeHttp({}))
 
             result = resolver.resolve(
@@ -181,17 +173,11 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertIsNone(result["testRunReport"])
 
     def test_local_windows_drive_scheme_is_not_treated_as_remote(self) -> None:
-        resolver = self._resolver(FakeHttp({}))
-
-        from src.sources.adapters import _locator_scheme
-
         self.assertIsNone(_locator_scheme(r"C:\missing\case.spec.ts"))
 
     def test_explicit_test_case_locator_from_other_source_is_not_searched(self) -> None:
         resolver = self._resolver(FakeHttp({}))
-        report = json.dumps(
-            {"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}
-        ).encode()
+        report = json.dumps({"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}).encode()
         resolver._find_local_named = lambda *args: self.fail(  # type: ignore[attr-defined]
             "must not search another source"
         )
@@ -262,8 +248,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
 
         resolver._download_repository_file = download
         test_case = InputFile(
-            "https://git.example.test/group/project/-/blob/master/"
-            "TestGeneration/tests/TestScenario/Foo.spec.ts",
+            "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/Foo.spec.ts",
             b"test case",
         )
 
@@ -327,9 +312,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
         (design_root / "Foo.spec-test-description.md").write_bytes(b"description")
         test_case = InputFile("TestGeneration/tests/TestScenario/Foo.spec.ts", b"case")
 
-        found = resolver._find_local_test_description(
-            {}, "local-summary.json", test_case
-        )
+        found = resolver._find_local_test_description({}, "local-summary.json", test_case)
 
         self.assertEqual(found.content, b"description")
         self.assertTrue(found.source_locator.endswith("Foo.spec-test-description.md"))
@@ -355,8 +338,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
 
     def test_explicit_gitlab_test_case_path_does_not_fall_back_to_name_search(self) -> None:
         explicit_path = (
-            "https://git.example.test/group/project/-/blob/master/"
-            "TestGeneration/tests/TestScenario/missing.spec.ts"
+            "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/missing.spec.ts"
         )
         gitlab_raw = (
             "https://git.example.test/api/v4/projects/group%2Fproject/"
@@ -364,9 +346,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             "raw?ref=master"
         )
         resolver = self._resolver(FakeHttp({}))
-        resolver.http_get = FakeHttp(
-            {gitlab_raw: (b"", {})}
-        )  # type: ignore[method-assign]
+        resolver.http_get = FakeHttp({gitlab_raw: (b"", {})})  # type: ignore[method-assign]
         resolver._download_repository_file = lambda path: (_ for _ in ()).throw(  # type: ignore[method-assign]
             TestInputResolutionError("missing explicit file")
         )
@@ -401,9 +381,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             allure_directory = root / "run" / "allure-results"
             allure_directory.mkdir()
             report = allure_directory / "matched-result.json"
-            report.write_text(
-                json.dumps({"name": "Expected", "labels": []}), encoding="utf-8"
-            )
+            report.write_text(json.dumps({"name": "Expected", "labels": []}), encoding="utf-8")
             test_case = root / "case.spec.ts"
             test_case.write_text("test case", encoding="utf-8")
             description = root / "description.md"
@@ -440,13 +418,11 @@ class AllureGitLabResolverTests(unittest.TestCase):
                 self.listed.append((bucket, prefix))
                 return [prefix + "one-result.json"]
 
-            def get_object(self, bucket: str, key: str) -> bytes:
+            def get_object(self, _bucket: str, _key: str) -> bytes:
                 return json.dumps({"name": "Expected", "labels": []}).encode()
 
         s3 = S3Stub()
-        resolver = AllureGitLabTestInputResolver(
-            Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3
-        )
+        resolver = AllureGitLabTestInputResolver(Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3)
         resolver._find_test_case = lambda content: InputFile(  # type: ignore[method-assign]
             "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/case.spec.ts",
             b"case",
@@ -456,11 +432,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
 
         result = resolver.resolve(
             {"test_name": "Expected"},
-            {
-                "_tera_summary_source": (
-                    "s3://bucket/run/email-notification-generated/summary.json"
-                )
-            },
+            {"_tera_summary_source": ("s3://bucket/run/email-notification-generated/summary.json")},
         )
 
         self.assertEqual(
@@ -479,17 +451,15 @@ class AllureGitLabResolverTests(unittest.TestCase):
                 bucket, key = locator[5:].split("/", 1)
                 return bucket, key
 
-            def get_object(self, bucket: str, key: str) -> bytes:
+            def get_object(self, _bucket: str, _key: str) -> bytes:
                 raise S3ObjectNotFoundError("missing")
 
-            def list_objects(self, bucket: str, prefix: str) -> list[str]:
+            def list_objects(self, _bucket: str, _prefix: str) -> list[str]:
                 self.listed = True
                 return []
 
         s3 = S3Stub()
-        resolver = AllureGitLabTestInputResolver(
-            Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3
-        )
+        resolver = AllureGitLabTestInputResolver(Config(self.config_path), http_get=FakeHttp({}), s3_adapter=s3)
         result = resolver._find_s3_test_run(
             "Expected",
             "s3://bucket/run/summary.json",
@@ -504,10 +474,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/"
             "email-notification-generated/email-notification-results-generated.json"
         )
-        allure_directory = (
-            "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/"
-            "allure-results/"
-        )
+        allure_directory = "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/allure-results/"
         first_report_url = allure_directory + "a-result.json"
         matched_report_url = allure_directory + "b-result.json"
         listing = b"<a href='a-result.json'>a</a><a href='b-result.json'>b</a><a href='ignore.json'>ignore</a>"
@@ -541,10 +508,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             [
                 {
                     "type": "blob",
-                    "path": (
-                        "TestGeneration/tests/TestDesign/"
-                        "CreateRca.spec-test-description.md"
-                    ),
+                    "path": ("TestGeneration/tests/TestDesign/CreateRca.spec-test-description.md"),
                 }
             ]
         ).encode()
@@ -580,11 +544,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertEqual(result["testCase"].content, test_case)
         self.assertIn("CreateRca.spec.ts", result["testCase"].source_locator)
         self.assertEqual(result["testDescription"].content, b"test description")
-        self.assertTrue(
-            result["testDescription"].source_locator.endswith(
-                "CreateRca.spec-test-description.md"
-            )
-        )
+        self.assertTrue(result["testDescription"].source_locator.endswith("CreateRca.spec-test-description.md"))
         self.assertEqual(result["testCaseDependencies"], [])
         self.assertEqual(
             [request[0] for request in http.requests[:3]],
@@ -609,18 +569,14 @@ class AllureGitLabResolverTests(unittest.TestCase):
             }
         )
 
-        result = self._resolver(http).resolve(
-            {"test_name": "Test case"}, {"_tera_summary_source": summary_url}
-        )
+        result = self._resolver(http).resolve({"test_name": "Test case"}, {"_tera_summary_source": summary_url})
 
         self.assertIsNone(result["testRunReport"])
         self.assertIsNone(result["testCase"])
 
     def test_multiple_same_named_test_cases_are_not_selected_arbitrarily(self) -> None:
         resolver = self._resolver(FakeHttp({}))
-        report = json.dumps(
-            {"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}
-        ).encode()
+        report = json.dumps({"labels": [{"name": "suite", "value": "CreateRca.spec.ts"}]}).encode()
         resolver._list_repository_tree = lambda path: [
             {"type": "blob", "path": f"{path}/CreateRca.spec.ts"},
             {"type": "blob", "path": f"{path}/nested/CreateRca.spec.ts"},
@@ -632,8 +588,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
     def test_direct_project_imports_are_resolved_and_external_imports_skipped(self) -> None:
         resolver = self._resolver(FakeHttp({}))
         test_case = InputFile(
-            "https://git.example.test/group/project/-/blob/master/"
-            "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+            "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/CreateRca.spec.ts",
             b"""
 import type { Page } from '@playwright/test';
 import { TagHelper } from 'TestGeneration/SharedRuntime/TagHelper';
@@ -642,10 +597,13 @@ import { Missing } from '../Business/Missing';
 """,
         )
 
-        resolver._repository_root_contains = lambda name: name in {
-            "TestGeneration",
-            "@playwright",
-        }
+        resolver._repository_root_contains = lambda name: (
+            name
+            in {
+                "TestGeneration",
+                "@playwright",
+            }
+        )
         resolver._list_repository_tree = lambda path, **kwargs: {
             "TestGeneration/SharedRuntime": [
                 {
@@ -684,13 +642,9 @@ import { Missing } from '../Business/Missing';
 
     def test_local_imports_can_resolve_outside_test_case_search_root(self) -> None:
         resolver = self._resolver(FakeHttp({}))
-        scenario_directory = (
-            resolver.project_root / "TestGeneration" / "tests" / "TestScenario"
-        )
+        scenario_directory = resolver.project_root / "TestGeneration" / "tests" / "TestScenario"
         shared_directory = resolver.project_root / "SharedRuntime"
-        business_directory = (
-            resolver.project_root / "TestGeneration" / "tests" / "Business"
-        )
+        business_directory = resolver.project_root / "TestGeneration" / "tests" / "Business"
         scenario_directory.mkdir(parents=True)
         shared_directory.mkdir(parents=True)
         business_directory.mkdir(parents=True)
@@ -705,13 +659,9 @@ import { Missing } from '../Business/Missing';
             encoding="utf-8",
         )
         (shared_directory / "TagHelper.ts").write_text("export {};", encoding="utf-8")
-        test_generation_shared = (
-            resolver.project_root / "TestGeneration" / "SharedRuntime"
-        )
+        test_generation_shared = resolver.project_root / "TestGeneration" / "SharedRuntime"
         test_generation_shared.mkdir(parents=True)
-        (test_generation_shared / "TagHelper.ts").write_text(
-            "export {};", encoding="utf-8"
-        )
+        (test_generation_shared / "TagHelper.ts").write_text("export {};", encoding="utf-8")
         (shared_directory / "Runtime.ts").write_text("export {};", encoding="utf-8")
         (business_directory / "Workflow.ts").write_text("export {};", encoding="utf-8")
 
@@ -733,15 +683,9 @@ import { Missing } from '../Business/Missing';
         outside = Path(self.temporary_directory.name).parent / "outside-dependency.ts"
         outside.write_text("export {};", encoding="utf-8")
         self.addCleanup(outside.unlink)
-        test_case_path = (
-            resolver.project_root / "TestGeneration" / "tests" / "TestScenario" / "case.spec.ts"
-        )
+        test_case_path = resolver.project_root / "TestGeneration" / "tests" / "TestScenario" / "case.spec.ts"
 
-        self.assertIsNone(
-            resolver._resolve_local_import(
-                "../../../../../../outside-dependency", str(test_case_path)
-            )
-        )
+        self.assertIsNone(resolver._resolve_local_import("../../../../../../outside-dependency", str(test_case_path)))
 
     def test_import_path_resolution_uses_test_case_parent_for_relative_paths(self) -> None:
         self.assertEqual(

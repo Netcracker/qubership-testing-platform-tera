@@ -12,7 +12,8 @@ from src.core.workflow_events import WorkflowEvent, WorkflowEventType
 
 class ProgressBridgeReporterTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp_dir = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temp_dir = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.root = Path(self.temp_dir.name)
         self.analysis_root = self.root / "analysis"
         self.state_path = self.root / "progress-state.json"
@@ -57,9 +58,7 @@ class ProgressBridgeReporterTests(unittest.TestCase):
         for event in events:
             self.reporter.report(event)
 
-        journal = (self.analysis_directory / "workflow-events.jsonl").read_text(
-            encoding="utf-8"
-        ).splitlines()
+        journal = (self.analysis_directory / "workflow-events.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(journal), len(events))
         self.assertEqual(json.loads(journal[0])["eventType"], "ANALYSIS_STARTED")
         self.assertEqual(json.loads(journal[0])["analysisId"], self.analysis_id)
@@ -68,11 +67,7 @@ class ProgressBridgeReporterTests(unittest.TestCase):
         self.assertEqual(state["version"], 3)
         root = state["entries"][f"ses-test:tera-analysis-{self.analysis_id}"]
         queue = state["entries"][f"ses-test:tera-{self.analysis_id}-process_tests"]
-        test = next(
-            value
-            for value in state["entries"].values()
-            if value.get("title") == "Проверка входа A"
-        )
+        test = next(value for value in state["entries"].values() if value.get("title") == "Проверка входа A")
         self.assertEqual(root["status"], "running")
         self.assertEqual(queue["progress"], 0.25)
         self.assertEqual(test["parentId"], queue["id"])

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 from src import mcp_server
@@ -13,7 +14,8 @@ from src import mcp_server
 
 class MCPStatusTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(temporary_directory.cleanup)
         self.analysis_root = Path(temporary_directory.name) / "analysis"
         self.analysis_id = "analysis-123"
@@ -35,9 +37,7 @@ class MCPStatusTests(unittest.TestCase):
         context_path.write_text(
             json.dumps(
                 {
-                    "identity": {
-                        "analysisId": context_analysis_id or target_analysis_id
-                    },
+                    "identity": {"analysisId": context_analysis_id or target_analysis_id},
                     "status": status,
                     "tests": tests or [],
                     "resume": {"allowed": resume_allowed},
@@ -152,13 +152,9 @@ class MCPStatusTests(unittest.TestCase):
         self._write_context(status="IN_PROGRESS", resume_allowed=False)
         completed = threading.Event()
         cancel_event = threading.Event()
-        active = mcp_server._ActiveWorkflow(
-            cancel_event, completed, threading.RLock()
-        )
+        active = mcp_server._ActiveWorkflow(cancel_event, completed, threading.RLock())
         active_id = self.analysis_id
-        context_path = (
-            self.analysis_root / "2026-01-15" / active_id / "analysis-context.json"
-        )
+        context_path = self.analysis_root / "2026-01-15" / active_id / "analysis-context.json"
 
         def finish_cancellation() -> None:
             assert cancel_event.wait(timeout=1)
@@ -186,9 +182,7 @@ class MCPStatusTests(unittest.TestCase):
         self.assertTrue(result["cancelled"])
         self.assertEqual(result["status"], "CANCELLED")
         self.assertTrue(result["resumeAllowed"])
-        self.assertEqual(
-            result["resumeCommand"], f"/tera-resume --analysis {active_id}"
-        )
+        self.assertEqual(result["resumeCommand"], f"/tera-resume --analysis {active_id}")
 
 
 class MCPStartTests(unittest.IsolatedAsyncioTestCase):
@@ -257,6 +251,8 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resume_returns_after_checkpoint_while_workflow_continues(self) -> None:
         class FakeContext:
+            messages: ClassVar[list[str]] = []
+
             async def report_progress(
                 self,
                 progress: float,
@@ -347,9 +343,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
             patch.object(mcp_server, "_analysis_status_response", return_value=current_status),
             patch.object(mcp_server, "WorkflowRunner") as workflow_runner,
         ):
-            result = await mcp_server.resume(
-                "analysis-123", FakeContext()
-            )  # type: ignore[arg-type]
+            result = await mcp_server.resume("analysis-123", FakeContext())  # type: ignore[arg-type]
 
         self.assertEqual(
             result,
@@ -362,9 +356,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
         workflow_runner.assert_not_called()
 
     async def test_resume_refuses_when_another_resume_is_being_validated(self) -> None:
-        active = mcp_server._ActiveWorkflow(
-            threading.Event(), threading.Event(), threading.RLock()
-        )
+        active = mcp_server._ActiveWorkflow(threading.Event(), threading.Event(), threading.RLock())
         current_status = {
             "ok": True,
             "analysisId": "analysis-123",
@@ -388,9 +380,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
             patch.object(mcp_server, "_analysis_status_response", return_value=current_status),
             patch.object(mcp_server, "WorkflowRunner") as workflow_runner,
         ):
-            result = await mcp_server.resume(
-                "analysis-123", FakeContext()
-            )  # type: ignore[arg-type]
+            result = await mcp_server.resume("analysis-123", FakeContext())  # type: ignore[arg-type]
 
         self.assertEqual(result["status"], "CANCELLED")
         self.assertEqual(result["tests"], [])
@@ -430,9 +420,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 },
             ),
         ):
-            result = await mcp_server.resume(
-                "analysis-123", FakeContext()
-            )  # type: ignore[arg-type]
+            result = await mcp_server.resume("analysis-123", FakeContext())  # type: ignore[arg-type]
 
         self.assertEqual(
             result,
@@ -484,7 +472,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
     def test_open_code_session_id_is_read_from_request_metadata(self) -> None:
         class FakeContext:
             class RequestContext:
-                meta = {"ai.opencode/sessionID": "ses-example"}
+                meta: ClassVar[dict[str, str]] = {"ai.opencode/sessionID": "ses-example"}
 
             request_context = RequestContext()
 

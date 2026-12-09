@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from jsonschema import Draft202012Validator
-
-from src.agents.llm_client import LLMClient, _file_metadata, _safe_reference
+from src.agents.llm_client import (
+    LLMClient,
+    _file_metadata,
+    _OutputSchemaBuilder,
+    _safe_reference,
+)
 
 
 class FakeResponses:
@@ -82,9 +86,7 @@ def test_send_text_logs_report_exchange(caplog: Any) -> None:
 
 
 def test_file_metadata_reads_input_refs_as_filename_references() -> None:
-    assert _file_metadata(
-        {"inputRefs": {"testCase": "inputs/tests/TC-1/TestCase.xml"}}
-    ) == [
+    assert _file_metadata({"inputRefs": {"testCase": "inputs/tests/TC-1/TestCase.xml"}}) == [
         {
             "fileName": "TestCase.xml",
             "reference": "inputs/tests/TC-1/TestCase.xml",
@@ -100,8 +102,6 @@ def test_safe_reference_redacts_signed_url_parameters() -> None:
 
 
 def test_structured_output_schemas_match_each_stage() -> None:
-    from jsonschema import Draft202012Validator
-
     for stage in (
         "VALIDATE_TEST_CASE",
         "ANALYZE_EXECUTION",
@@ -118,8 +118,6 @@ def test_structured_output_schemas_match_each_stage() -> None:
 
 
 def test_structured_output_builder_rejects_unsupported_types() -> None:
-    from src.agents.llm_client import _OutputSchemaBuilder
-
     builder = _OutputSchemaBuilder({})
 
     try:
@@ -133,9 +131,7 @@ def test_structured_output_builder_rejects_unsupported_types() -> None:
 def test_publish_response_format_retains_full_output_contract() -> None:
     response_format = LLMClient.structured_output_format("PUBLISH")
     schema = response_format["schema"]
-    result_schema = schema["properties"]["output"]["properties"][
-        "analysisResult"
-    ]
+    result_schema = schema["properties"]["output"]["properties"]["analysisResult"]
 
     assert result_schema["type"] == "object"
     assert "testResults" in result_schema["properties"]
@@ -144,9 +140,7 @@ def test_publish_response_format_retains_full_output_contract() -> None:
     assert result_schema["additionalProperties"] is False
     assert result_schema["properties"]["tasks"]["items"]["additionalProperties"] is False
 
-    original_schema = json.loads(
-        Path("docs/schemas/analysis-result.schema.json").read_text(encoding="utf-8")
-    )
+    original_schema = json.loads(Path("docs/schemas/analysis-result.schema.json").read_text(encoding="utf-8"))
     assert "allOf" in original_schema
     assert "allOf" not in result_schema
 
@@ -196,9 +190,7 @@ def test_publish_response_is_still_checked_against_full_project_contract() -> No
     except ValueError as exc:
         assert "does not match its schema" in str(exc)
     else:
-        raise AssertionError(
-            "PUBLISH must retain full local validation of conditional contract rules."
-        )
+        raise AssertionError("PUBLISH must retain full local validation of conditional contract rules.")
 
 
 def test_send_retries_json_mode_only_when_schema_format_is_rejected() -> None:
@@ -247,9 +239,7 @@ def test_send_retries_invalid_json_schema_parameter_rejection() -> None:
         }
     )
     client = FakeClient(output_text)
-    client.responses.errors = [
-        ValueError("Invalid parameter: 'text.format' json_schema is not supported")
-    ]
+    client.responses.errors = [ValueError("Invalid parameter: 'text.format' json_schema is not supported")]
     llm = LLMClient(model="test-model", client=client)
 
     llm.send("prompt", {}, step_type="VALIDATE_TEST_CASE")
@@ -370,10 +360,7 @@ def test_send_preserves_explicit_null_for_nullable_fields() -> None:
 
 
 def test_validate_test_case_prompt_contains_schema_valid_nonempty_matrix_example() -> None:
-    prompt = (
-        Path("src/agents/prompts/validate_test_case.md")
-        .read_text(encoding="utf-8")
-    )
+    prompt = Path("src/agents/prompts/validate_test_case.md").read_text(encoding="utf-8")
     match = re.search(r"```json\s*(\{.*?\})\s*```", prompt, re.DOTALL)
     assert match is not None
     example = json.loads(match.group(1))
@@ -381,15 +368,11 @@ def test_validate_test_case_prompt_contains_schema_valid_nonempty_matrix_example
     assert "requirementId" in row
     assert "testCaseRefs" in row
     assert set(row["requirement"]) == {"source", "description", "sourceRefs"}
-    response_schema = LLMClient.structured_output_format("VALIDATE_TEST_CASE")[
-        "schema"
-    ]
+    response_schema = LLMClient.structured_output_format("VALIDATE_TEST_CASE")["schema"]
     strict_example = json.loads(json.dumps(example))
     strict_example["output"]["matrix"][0]["evidenceRefs"][0]["sourceHash"] = None
     Draft202012Validator(response_schema).validate(strict_example)
-    normalized_example = LLMClient._normalize_optional_nulls(
-        strict_example, "VALIDATE_TEST_CASE"
-    )
+    normalized_example = LLMClient._normalize_optional_nulls(strict_example, "VALIDATE_TEST_CASE")
     normalized_evidence = normalized_example["output"]["matrix"][0]["evidenceRefs"][0]
     assert "sourceHash" not in normalized_evidence
     LLMClient._validate_response(normalized_example, "VALIDATE_TEST_CASE")

@@ -1,37 +1,36 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import tempfile
 import unittest
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
-from urllib.error import HTTPError
-from unittest.mock import patch
 from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
 
+from botocore.exceptions import ClientError
 from src.core.source_ingestion import (
     SummaryIngestionError,
     SummarySourceIngestor,
     generate_analysis_id,
 )
-from src.config.config import Config
 from src.sources.adapters import (
     HttpSourceAdapter,
     LocalSourceAdapter,
     S3SourceAdapter,
-    S3ObjectNotFoundError,
-    SourceAdapterRegistry,
     SourceAdapterError,
-    UnsupportedSourceError,
+    SourceAdapterRegistry,
 )
 from src.storage.local_store import LocalAnalysisStore
 
 
 class LocalSourceAdapterTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(self.temporary_directory.cleanup)
         self.root = Path(self.temporary_directory.name)
         self.adapter = LocalSourceAdapter()
@@ -47,9 +46,6 @@ class LocalSourceAdapterTests(unittest.TestCase):
         self.assertEqual(result.source_locator, str(source))
 
     def test_downloads_https_summary_with_safe_snapshot_name(self) -> None:
-        from io import BytesIO
-        from unittest.mock import patch
-
         response = BytesIO(b'{"test_details": []}')
         response.geturl = lambda: "https://example.test/path/summary.json"  # type: ignore[method-assign]
         with (
@@ -60,9 +56,9 @@ class LocalSourceAdapterTests(unittest.TestCase):
             ),
         ):
             build_opener.return_value.open.return_value.__enter__.return_value = response
-            result = SummarySourceIngestor(
-                analysis_root=self.root / "analysis"
-            ).ingest("https://example.test/path/summary.json")
+            result = SummarySourceIngestor(analysis_root=self.root / "analysis").ingest(
+                "https://example.test/path/summary.json"
+            )
 
         self.assertEqual(result["summaryRef"], "inputs/summary.json")
         self.assertEqual(result["summarySource"], "https://example.test/path/summary.json")
@@ -85,12 +81,7 @@ class LocalSourceAdapterTests(unittest.TestCase):
         self.assertEqual(result.file_name, source.name)
 
     def test_finds_summary_nested_in_directory(self) -> None:
-        source = (
-            self.root
-            / "execution"
-            / "email-notification-generated"
-            / "email-notification-results-generated.json"
-        )
+        source = self.root / "execution" / "email-notification-generated" / "email-notification-results-generated.json"
         source.parent.mkdir(parents=True)
         source.write_text("{}", encoding="utf-8")
 
@@ -150,9 +141,7 @@ class HttpSummaryLocatorTests(unittest.TestCase):
                 ),
                 response,
             ]
-            retrieved = HttpSourceAdapter().fetch(
-                "https://example.test/summary-test-run-report"
-            )
+            retrieved = HttpSourceAdapter().fetch("https://example.test/summary-test-run-report")
 
         self.assertEqual(retrieved.file_name, "summary-test-run-report.json")
         self.assertEqual(build_opener.return_value.open.call_count, 2)
@@ -174,9 +163,7 @@ class HttpSummaryLocatorTests(unittest.TestCase):
                 None,
             )
             with self.assertRaisesRegex(SourceAdapterError, "not found"):
-                HttpSourceAdapter().fetch(
-                    "https://example.test/summary-test-run-report.json"
-                )
+                HttpSourceAdapter().fetch("https://example.test/summary-test-run-report.json")
 
         build_opener.return_value.open.assert_called_once()
 
@@ -200,9 +187,7 @@ class HttpSummaryLocatorTests(unittest.TestCase):
                 None,
             )
             with self.assertRaisesRegex(SourceAdapterError, "No summary report"):
-                HttpSourceAdapter().fetch(
-                    "https://example.test/summary-test-run-report"
-                )
+                HttpSourceAdapter().fetch("https://example.test/summary-test-run-report")
 
         self.assertEqual(build_opener.return_value.open.call_count, 2)
 
@@ -215,8 +200,6 @@ class S3SummaryAdapterTests(unittest.TestCase):
 
             def get_object(self, **kwargs):
                 self.calls.append(kwargs["Key"])
-                from botocore.exceptions import ClientError
-
                 raise ClientError(
                     {"Error": {"Code": "NoSuchKey", "Message": "missing"}},
                     "GetObject",
@@ -236,8 +219,6 @@ class S3SummaryAdapterTests(unittest.TestCase):
 
             def get_object(self, **kwargs):
                 self.keys.append(kwargs["Key"])
-                from botocore.exceptions import ClientError
-
                 if kwargs["Key"].endswith(".json"):
                     return {"Body": BytesIO(b'{"test_details": []}')}
                 raise ClientError(
@@ -245,13 +226,11 @@ class S3SummaryAdapterTests(unittest.TestCase):
                     "GetObject",
                 )
 
-            def get_paginator(self, *args):
-                self.fail("must not search a prefix")
+            def get_paginator(self, *_args):
+                raise AssertionError("must not search a prefix")
 
         client = Client()
-        result = S3SourceAdapter(client=client).fetch(
-            "s3://bucket/summary-test-run-report"
-        )
+        result = S3SourceAdapter(client=client).fetch("s3://bucket/summary-test-run-report")
 
         self.assertEqual(result.source_locator, "s3://bucket/summary-test-run-report.json")
         self.assertEqual(
@@ -266,30 +245,28 @@ class S3SummaryAdapterTests(unittest.TestCase):
 
             def get_object(self, **kwargs):
                 self.keys.append(kwargs["Key"])
-                from botocore.exceptions import ClientError
-
                 raise ClientError(
                     {"Error": {"Code": "NoSuchKey", "Message": "missing"}},
                     "GetObject",
                 )
 
-            def get_paginator(self, *args):
-                self.fail("must not search a prefix")
+            def get_paginator(self, *_args):
+                raise AssertionError("must not search a prefix")
 
         client = Client()
         with self.assertRaises(SourceAdapterError):
-            S3SourceAdapter(client=client).fetch(
-                "s3://bucket/summary-test-run-report"
-            )
+            S3SourceAdapter(client=client).fetch("s3://bucket/summary-test-run-report")
 
         self.assertEqual(
             client.keys,
             ["summary-test-run-report", "summary-test-run-report.json"],
         )
 
+
 class LocalAnalysisStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(self.temporary_directory.cleanup)
         self.store = LocalAnalysisStore(Path(self.temporary_directory.name) / "analysis")
 
@@ -309,7 +286,8 @@ class LocalAnalysisStoreTests(unittest.TestCase):
 
 class SummarySourceIngestorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(self.temporary_directory.cleanup)
         self.root = Path(self.temporary_directory.name)
         self.input_directory = self.root / "source"
@@ -451,9 +429,7 @@ class SummarySourceIngestorTests(unittest.TestCase):
 
         generator.assert_called_once_with()
         analysis_directory = Path(result["analysisDirectory"])
-        manifest = json.loads(
-            (analysis_directory / result["manifestRef"]).read_text(encoding="utf-8")
-        )
+        manifest = json.loads((analysis_directory / result["manifestRef"]).read_text(encoding="utf-8"))
         self.assertEqual(result["analysisId"], analysis_id)
         self.assertEqual(analysis_directory.name, analysis_id)
         self.assertRegex(analysis_directory.parent.name, r"^\d{4}-\d{2}-\d{2}$")
@@ -471,7 +447,8 @@ class AnalysisIdTests(unittest.TestCase):
         )
 
     def test_naive_timestamp_is_treated_as_utc(self) -> None:
-        naive = datetime(2026, 12, 4, 10, 11, 12, 123456)
+        # deliberately naive; generate_analysis_id must treat it as UTC
+        naive = datetime(2026, 12, 4, 10, 11, 12, 123456)  # noqa: DTZ001
         aware = naive.replace(tzinfo=timezone.utc)
 
         self.assertEqual(generate_analysis_id(naive), generate_analysis_id(aware))

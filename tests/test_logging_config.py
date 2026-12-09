@@ -5,7 +5,6 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-
 from src.config.config import Config
 from src.core.logging_config import configure_logging
 
@@ -30,7 +29,9 @@ def _write_config(path: Path, contents: str) -> Path:
 
 
 def test_configure_logging_writes_to_file_at_configured_level(
-    tmp_path: Path, tera_logger: logging.Logger
+    tmp_path: Path,
+    # the parameter takes the pytest fixture of the same name
+    tera_logger: logging.Logger,  # pylint: disable=redefined-outer-name
 ) -> None:
     config_path = _write_config(
         tmp_path / "config" / "config.yaml",
@@ -49,7 +50,9 @@ def test_configure_logging_writes_to_file_at_configured_level(
 
 
 def test_configure_logging_disabled_does_not_create_log_file(
-    tmp_path: Path, tera_logger: logging.Logger
+    tmp_path: Path,
+    # the parameter takes the pytest fixture of the same name
+    tera_logger: logging.Logger,  # pylint: disable=redefined-outer-name
 ) -> None:
     config_path = _write_config(
         tmp_path / "config" / "config.yaml",
@@ -64,7 +67,9 @@ def test_configure_logging_disabled_does_not_create_log_file(
 
 
 def test_configure_logging_does_not_duplicate_file_handlers(
-    tmp_path: Path, tera_logger: logging.Logger
+    tmp_path: Path,
+    # the parameter takes the pytest fixture of the same name
+    tera_logger: logging.Logger,  # pylint: disable=redefined-outer-name
 ) -> None:
     config_path = _write_config(
         tmp_path / "config" / "config.yaml",
@@ -75,11 +80,7 @@ def test_configure_logging_does_not_duplicate_file_handlers(
     configure_logging(config)
     configure_logging(config)
 
-    file_handlers = [
-        handler
-        for handler in tera_logger.handlers
-        if getattr(handler, "_tera_file_handler", False)
-    ]
+    file_handlers = [handler for handler in tera_logger.handlers if getattr(handler, "_tera_file_handler", False)]
     assert len(file_handlers) == 1
 
 
@@ -92,13 +93,12 @@ def test_configure_logging_does_not_duplicate_file_handlers(
 )
 def test_configure_logging_rejects_invalid_configuration(
     tmp_path: Path,
-    tera_logger: logging.Logger,
+    # the fixture cleans up handlers; the value itself is not used
+    tera_logger: logging.Logger,  # pylint: disable=redefined-outer-name,unused-argument
     setting: str,
     message: str,
 ) -> None:
-    config_path = _write_config(
-        tmp_path / "config" / "config.yaml", f"log:\n  {setting}\n"
-    )
+    config_path = _write_config(tmp_path / "config" / "config.yaml", f"log:\n  {setting}\n")
 
     with pytest.raises(ValueError, match=message):
         configure_logging(Config(config_path))

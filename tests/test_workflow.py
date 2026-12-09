@@ -4,9 +4,9 @@ import json
 import tempfile
 import threading
 import unittest
-import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from src.core.workflow import (
     InputFile,
@@ -83,9 +83,7 @@ class FakeResolver:
         assert json.loads(test_run.content)["name"] == key
         return InputFile(f"tests/{key}.py", f"def test_{key}(): pass\n".encode())
 
-    def resolve_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         self.calls.append("TEST_CASE_DEPENDENCIES")
         assert test_case is not None
         key = Path(test_case.source_locator).stem
@@ -165,9 +163,7 @@ class TwoInputResolver:
             b"test source",
         )
 
-    def resolve_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         assert test_case is not None
         return [
             InputFile(
@@ -183,7 +179,6 @@ class TwoInputResolver:
         summary: Mapping[str, Any],
     ) -> None:
         del test_case, test, summary
-        return None
 
 
 class FakeLLM:
@@ -305,7 +300,8 @@ class FailingReportLLM(FakeLLM):
 
 class WorkflowRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
+        # cleaned up in addCleanup, not by a with block
+        self.temporary_directory = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
         self.addCleanup(self.temporary_directory.cleanup)
         self.root = Path(self.temporary_directory.name)
         self.summary = self.root / "email-notification-results-generated.json"
@@ -349,22 +345,17 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertIn(WorkflowEventType.LLM_REQUEST_STARTED, event_types)
         self.assertEqual(event_types[-1], WorkflowEventType.ANALYSIS_COMPLETED)
         analysis_directory = Path(result["analysisDirectory"])
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertFalse(any("event" in key.lower() for key in state))
 
         completed_event = next(
             event
             for event in events
-            if event.event_type is WorkflowEventType.PHASE_COMPLETED
-            and event.phase == "VALIDATE_TEST_CASE"
+            if event.event_type is WorkflowEventType.PHASE_COMPLETED and event.phase == "VALIDATE_TEST_CASE"
         )
         test_state = state["tests"][0]
         validate_step = next(
-            step
-            for step in test_state["workflow"]["steps"]
-            if step["stepType"] == "VALIDATE_TEST_CASE"
+            step for step in test_state["workflow"]["steps"] if step["stepType"] == "VALIDATE_TEST_CASE"
         )
         self.assertTrue((analysis_directory / validate_step["resultRef"]).is_file())
         self.assertEqual(completed_event.result_summary, "Результат: NOT_PERFORMED")
@@ -399,15 +390,9 @@ class WorkflowRunnerTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
         waiting_event = next(
-            event
-            for event in events
-            if event.event_type is WorkflowEventType.ANALYSIS_WAITING_FOR_DATA
+            event for event in events if event.event_type is WorkflowEventType.ANALYSIS_WAITING_FOR_DATA
         )
-        state = json.loads(
-            (Path(result["analysisDirectory"]) / "analysis-context.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "WAITING_FOR_DATA")
         self.assertEqual(waiting_event.phase, "TEST_RUN")
 
@@ -429,16 +414,10 @@ class WorkflowRunnerTests(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             runner.start(str(self.summary))
 
-        failure_event = next(
-            event
-            for event in events
-            if event.event_type is WorkflowEventType.PHASE_FAILED
-        )
+        failure_event = next(event for event in events if event.event_type is WorkflowEventType.PHASE_FAILED)
         date_directory = next((self.root / "analysis").iterdir())
         analysis_directory = next(date_directory.iterdir())
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "FAILED")
         self.assertTrue(state["resume"]["allowed"])
         self.assertEqual(failure_event.phase, "VALIDATE_TEST_CASE")
@@ -461,10 +440,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         runner = self._runner(FakeResolver(), llm)
         with self.assertRaises(WorkflowError):
             runner.start(str(self.summary))
-        state_path = (
-            next(next((self.root / "analysis").iterdir()).iterdir())
-            / "analysis-context.json"
-        )
+        state_path = next(next((self.root / "analysis").iterdir()).iterdir()) / "analysis-context.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         analysis_id = state["identity"]["analysisId"]
         self.assertEqual(
@@ -593,9 +569,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         runner = self._runner(StubTestInputResolver(), llm)
         result = runner.start(str(self.summary))
         analysis_directory = Path(result["analysisDirectory"])
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
         summary_ref = state["inputs"]["summaryTestRunReport"]["ref"]
         (analysis_directory / summary_ref).write_text("{}", encoding="utf-8")
 
@@ -661,17 +635,9 @@ class WorkflowRunnerTests(unittest.TestCase):
         result = self._runner(FakeResolver(), llm).start(str(self.summary))
         analysis_directory = Path(result["analysisDirectory"])
 
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
-        manifest = json.loads(
-            (analysis_directory / "inputs" / "manifest.json").read_text(
-                encoding="utf-8"
-            )
-        )
-        saved_result = json.loads(
-            (analysis_directory / "analysis_result.json").read_text(encoding="utf-8")
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
+        manifest = json.loads((analysis_directory / "inputs" / "manifest.json").read_text(encoding="utf-8"))
+        saved_result = json.loads((analysis_directory / "analysis_result.json").read_text(encoding="utf-8"))
 
         self.assertEqual(state["queue"]["order"], ["TC-A", "TC-B", "TC-C"])
         self.assertEqual(state["status"], "COMPLETED")
@@ -693,9 +659,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         for step_index, step in enumerate(test_steps):
             self.assertTrue((analysis_directory / step["resultRef"]).is_file())
             if step_index:
-                self.assertIn(
-                    test_steps[step_index - 1]["resultRef"], step["inputRefs"]
-                )
+                self.assertIn(test_steps[step_index - 1]["resultRef"], step["inputRefs"])
         self.assertEqual(saved_result, result["analysisResult"])
         self.assertEqual(len(llm.text_calls), 1)
         self.assertEqual(
@@ -745,8 +709,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                 [
                     event
                     for event in events
-                    if event.phase == "REPORT"
-                    and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED
+                    if event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED
                 ]
             ),
             1,
@@ -758,8 +721,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                 [
                     event
                     for event in events
-                    if event.phase == "REPORT"
-                    and event.event_type is WorkflowEventType.PHASE_FAILED
+                    if event.phase == "REPORT" and event.event_type is WorkflowEventType.PHASE_FAILED
                 ]
             ),
             1,
@@ -795,9 +757,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         result = runner.start(str(self.summary))
 
         analysis_directory = Path(result["analysisDirectory"])
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertTrue(state["resume"]["allowed"])
         self.assertEqual(state["resume"]["resumeFromStepId"], "step-report")
         llm.failures = 0
@@ -819,39 +779,25 @@ class WorkflowRunnerTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
         self.assertEqual(llm.calls, [])
-        state = json.loads(
-            (Path(result["analysisDirectory"]) / "analysis-context.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "WAITING_FOR_DATA")
         self.assertEqual(state["queue"]["currentIndex"], 0)
-        self.assertEqual(
-            state["tests"][0]["workflow"]["steps"][0]["stepType"], "TEST_RUN"
-        )
+        self.assertEqual(state["tests"][0]["workflow"]["steps"][0]["stepType"], "TEST_RUN")
         self.assertEqual(
             state["tests"][0]["workflow"]["steps"][0]["stepStatus"],
             "WAITING_FOR_DATA",
         )
 
     def test_two_resolved_files_are_saved_while_description_is_missing(self) -> None:
-        self.summary_data["test_details"] = [
-            {"status": "FAILED", "test_name": "TC-A"}
-        ]
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
         self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
         llm = FakeLLM()
 
         result = self._runner(TwoInputResolver(), llm).start(str(self.summary))
 
         analysis_directory = Path(result["analysisDirectory"])
-        state = json.loads(
-            (analysis_directory / "analysis-context.json").read_text(encoding="utf-8")
-        )
-        manifest = json.loads(
-            (analysis_directory / "inputs" / "manifest.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
+        manifest = json.loads((analysis_directory / "inputs" / "manifest.json").read_text(encoding="utf-8"))
         test_state = state["tests"][0]
 
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
@@ -880,29 +826,15 @@ class WorkflowRunnerTests(unittest.TestCase):
                 "TEST_CASE_DEPENDENCY",
             },
         )
-        dependency_sources = [
-            item
-            for item in manifest["sources"]
-            if item["sourceKind"] == "TEST_CASE_DEPENDENCY"
-        ]
+        dependency_sources = [item for item in manifest["sources"] if item["sourceKind"] == "TEST_CASE_DEPENDENCY"]
         self.assertEqual(len(dependency_sources), 1)
-        self.assertTrue(
-            (analysis_directory / dependency_sources[0]["snapshotRef"]).is_file()
-        )
+        self.assertTrue((analysis_directory / dependency_sources[0]["snapshotRef"]).is_file())
+        self.assertEqual(len(test_state["inputs"]["testCaseDependencies"]), 1)
         self.assertEqual(
-            len(test_state["inputs"]["testCaseDependencies"]), 1
-        )
-        self.assertEqual(
-            len(
-                state["inputs"]["tests"]["TC-A"]["hashes"][
-                    "testCaseDependencies"
-                ]
-            ),
+            len(state["inputs"]["tests"]["TC-A"]["hashes"]["testCaseDependencies"]),
             1,
         )
-        self.assertEqual(
-            result["status"], "WAITING_FOR_DATA"
-        )
+        self.assertEqual(result["status"], "WAITING_FOR_DATA")
 
     def test_missing_test_case_waits_at_test_case_step(self) -> None:
         class MissingTestCaseResolver(FakeResolver):
@@ -915,7 +847,6 @@ class WorkflowRunnerTests(unittest.TestCase):
                 del test, summary
                 self.calls.append("TEST_CASE")
                 assert test_run is not None
-                return None
 
             def resolve_test_description(
                 self,
@@ -925,20 +856,14 @@ class WorkflowRunnerTests(unittest.TestCase):
             ) -> InputFile:
                 raise AssertionError("DESCRIPTION must not run without a TestCase")
 
-        self.summary_data["test_details"] = [
-            {"status": "FAILED", "test_name": "TC-A"}
-        ]
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
         self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
         resolver = MissingTestCaseResolver()
         llm = FakeLLM()
 
         result = self._runner(resolver, llm).start(str(self.summary))
 
-        state = json.loads(
-            (Path(result["analysisDirectory"]) / "analysis-context.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
         steps = state["tests"][0]["workflow"]["steps"]
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
         self.assertEqual(resolver.calls, ["TEST_RUN", "TEST_CASE"])
