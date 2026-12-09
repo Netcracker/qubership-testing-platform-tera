@@ -87,14 +87,14 @@ sequenceDiagram
     participant Reporter as Отображение stderr и MCP progress
 
     loop Each eligible test, preserving summary order
-        Core->>Core: Select queue[currentIndex]; persist active checkpoint
+        Core->>Core: Select queue[currentIndex]. Persist active checkpoint
         Core-->>Events: TEST_STARTED
         Events-->>Reporter: Показать событие
         Core->>Resolver: resolve_test_run(test, summary)
         Resolver-->>Core: TestRun (or missing)
         alt TestRun missing
             Core->>Store: Commit TEST_RUN as WAITING_FOR_DATA
-            Note over Core,LLM: Stop this start request; do not skip to another test or call LLM
+            Note over Core,LLM: Stop this start request. Do not skip to another test or call LLM
         else TestRun available
             Core->>Store: Snapshot and commit TEST_RUN + checkpoint
             Core-->>Events: PHASE_COMPLETED(TEST_RUN)
@@ -103,36 +103,36 @@ sequenceDiagram
             Resolver-->>Core: TestCase (or missing)
             alt TestCase missing
                 Core->>Store: Commit TEST_CASE as WAITING_FOR_DATA
-                Note over Core,LLM: Stop this start request; do not call LLM
+                Note over Core,LLM: Stop this start request. Do not call LLM
             else TestCase available
-                Core->>Store: Snapshot TestCase + dependencies; commit TEST_CASE
+                Core->>Store: Snapshot TestCase + dependencies. Commit TEST_CASE
                 Core-->>Events: PHASE_COMPLETED(TEST_CASE)
                 Events-->>Reporter: Показать событие
                 Core->>Resolver: resolve_test_description(TestCase, test, summary)
                 Resolver-->>Core: TestDescription (or missing)
                 alt TestDescription missing
                     Core->>Store: Commit DESCRIPTION as WAITING_FOR_DATA
-                    Note over Core,LLM: Stop this start request; do not call LLM
+                    Note over Core,LLM: Stop this start request. Do not call LLM
                 else All required inputs available
                     Core->>Store: Snapshot and commit DESCRIPTION + checkpoint
                     Core-->>Events: PHASE_COMPLETED(DESCRIPTION)
                     Events-->>Reporter: Показать событие
                     Core->>LLM: VALIDATE_TEST_CASE(prepared input contents)
-            LLM-->>Core: matrix + evidence + missing information
+                    LLM-->>Core: matrix + evidence + missing information
                     Core->>Store: Save step result and checkpoint
                     Core-->>Events: PHASE_COMPLETED(VALIDATE_TEST_CASE)
                     Events-->>Reporter: Показать событие
-            Core->>LLM: ANALYZE_EXECUTION(prepared inputs + validation result)
-            LLM-->>Core: execution analysis + evidence + missing information
+                    Core->>LLM: ANALYZE_EXECUTION(prepared inputs + validation result)
+                    LLM-->>Core: execution analysis + evidence + missing information
                     Core->>Store: Save step result and checkpoint
                     Core-->>Events: PHASE_COMPLETED(ANALYZE_EXECUTION)
                     Events-->>Reporter: Показать событие
-            Core->>LLM: CLASSIFY_FAILURE(prepared inputs + validation + execution)
-            LLM-->>Core: diagnosis + evidence + missing information
+                    Core->>LLM: CLASSIFY_FAILURE(prepared inputs + validation + execution)
+                    LLM-->>Core: diagnosis + evidence + missing information
                     Core->>Store: Save step result and checkpoint
                     Core-->>Events: PHASE_COMPLETED(CLASSIFY_FAILURE)
                     Events-->>Reporter: Display progress
-            Core->>Core: Commit test result; advance to next queue item
+                    Core->>Core: Commit test result. Advance to next queue item
                 end
             end
         end
@@ -208,7 +208,7 @@ TestRun отбирается по точному совпадению `test_name
 имя файла TestCase берётся из `labels` с именем `suite`. При неоднозначном
 basename TestCase файл не выбирается. Явный `path` для TestRun/TestCase
 исключает альтернативный поиск. Для TestDescription явный `path` имеет
-приоритет; иначе по stem имени найденного TestCase выполняется рекурсивный
+приоритет; иначе по step имени найденного TestCase выполняется рекурсивный
 регистронезависимый поиск в `test_design_path` (локально для локального summary,
 в GitLab для HTTP(S)- и S3-summary). При нескольких совпадениях выбирается
 лексикографически первый путь. Если описание не найдено, workflow
