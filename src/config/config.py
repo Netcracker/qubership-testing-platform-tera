@@ -30,10 +30,7 @@ class Config:
     @classmethod
     def _resolve_environment_variables(cls, value: Any) -> Any:
         if isinstance(value, dict):
-            return {
-                key: cls._resolve_environment_variables(item)
-                for key, item in value.items()
-            }
+            return {key: cls._resolve_environment_variables(item) for key, item in value.items()}
         if isinstance(value, list):
             return [cls._resolve_environment_variables(item) for item in value]
         if isinstance(value, str):

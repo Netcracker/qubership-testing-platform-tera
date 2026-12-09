@@ -11,8 +11,8 @@ from src.sources.adapters import (
 )
 
 __all__ = [
-    "LocalSourceAdapter",
     "HttpSourceAdapter",
+    "LocalSourceAdapter",
     "RetrievedSource",
     "SourceAdapter",
     "SourceAdapterError",

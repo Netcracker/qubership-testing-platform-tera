@@ -64,11 +64,7 @@ def format_workflow_event(event: WorkflowEvent) -> str:
         )
         line = f"{prefix} [TEST {position}] {message}"
     elif event.phase:
-        visible_phase = (
-            "PREPARE"
-            if event.phase in {"TEST_RUN", "TEST_CASE", "DESCRIPTION"}
-            else event.phase
-        )
+        visible_phase = "PREPARE" if event.phase in {"TEST_RUN", "TEST_CASE", "DESCRIPTION"} else event.phase
         line = f"{prefix} [{visible_phase}] {message}"
     else:
         line = f"{prefix} {message}"

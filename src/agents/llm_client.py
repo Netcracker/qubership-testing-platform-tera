@@ -11,9 +11,8 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from jsonschema import Draft202012Validator
-from referencing import Registry, Resource
 from openai import OpenAI
-
+from referencing import Registry, Resource
 from src.config.config import Config
 
 _LOGGER = logging.getLogger("tera")
@@ -49,9 +48,7 @@ def _stage_response_schema(
                 "type": "array",
                 "items": {"$ref": "evidence-ref.schema.json"},
             },
-            "missingInformation": documents[
-                "llm-stage-response.schema.json"
-            ]["properties"]["missingInformation"],
+            "missingInformation": documents["llm-stage-response.schema.json"]["properties"]["missingInformation"],
         },
         "required": ["stepType", "output", "evidenceRefs", "missingInformation"],
         "additionalProperties": False,
@@ -112,24 +109,14 @@ class _OutputSchemaBuilder:
         allowed_values = [schema["const"]] if "const" in schema else schema.get("enum")
         schema_type = schema.get("type")
         if isinstance(schema_type, list):
-            base_schema = {
-                key: value
-                for key, value in schema.items()
-                if key not in {"type", "const", "enum"}
-            }
+            base_schema = {key: value for key, value in schema.items() if key not in {"type", "const", "enum"}}
             result["anyOf"] = [
                 self.build(
                     {
                         **base_schema,
                         "type": item,
                         **(
-                            {
-                                "enum": [
-                                    value
-                                    for value in allowed_values
-                                    if _schema_matches_type(item, value)
-                                ]
-                            }
+                            {"enum": [value for value in allowed_values if _schema_matches_type(item, value)]}
                             if allowed_values is not None
                             else {}
                         ),
@@ -158,19 +145,14 @@ class _OutputSchemaBuilder:
 
         union_branches = schema.get("anyOf", schema.get("oneOf"))
         if union_branches is not None:
-            result["anyOf"] = [
-                self.build(branch, document_name) for branch in union_branches
-            ]
+            result["anyOf"] = [self.build(branch, document_name) for branch in union_branches]
         properties = schema.get("properties")
         if isinstance(properties, Mapping):
             original_required = set(schema.get("required", []))
             result["properties"] = {}
             for name, child in properties.items():
                 child_schema = self.build(child, document_name)
-                if self.strict and (
-                    name not in original_required
-                    and not _schema_accepts_null(child_schema)
-                ):
+                if self.strict and (name not in original_required and not _schema_accepts_null(child_schema)):
                     child_schema = {"anyOf": [child_schema, {"type": "null"}]}
                 result["properties"][name] = child_schema
             result["required"] = list(properties)
@@ -191,11 +173,7 @@ class _OutputSchemaBuilder:
         if isinstance(reference, str):
             target, target_document = self._resolve(reference, document_name)
             expanded = self._inline_schema(target, target_document)
-            siblings = {
-                key: self._inline_value(value, document_name)
-                for key, value in schema.items()
-                if key != "$ref"
-            }
+            siblings = {key: self._inline_value(value, document_name) for key, value in schema.items() if key != "$ref"}
             return {**expanded, **siblings}
         return {
             key: self._inline_value(value, document_name)
@@ -207,10 +185,7 @@ class _OutputSchemaBuilder:
         if isinstance(value, dict):
             if "$ref" in value or "type" in value or "properties" in value:
                 return self._inline_schema(value, document_name)
-            return {
-                key: self._inline_value(child, document_name)
-                for key, child in value.items()
-            }
+            return {key: self._inline_value(child, document_name) for key, child in value.items()}
         if isinstance(value, list):
             return [self._inline_value(child, document_name) for child in value]
         return value
@@ -234,9 +209,7 @@ class _OutputSchemaBuilder:
             selected = self._select_union_branch(union_branches, value, document_name)
             if selected is not None:
                 selected_schema, selected_document = selected
-                return self.remove_optional_nulls(
-                    value, selected_schema, selected_document
-                )
+                return self.remove_optional_nulls(value, selected_schema, selected_document)
 
         if isinstance(value, dict):
             properties = schema.get("properties", {})
@@ -246,25 +219,16 @@ class _OutputSchemaBuilder:
                 child_schema = properties.get(name)
                 if child_schema is None:
                     cleaned[name] = item
-                elif (
-                    item is None
-                    and name not in required
-                    and not self.accepts_null(child_schema, document_name)
-                ):
+                elif item is None and name not in required and not self.accepts_null(child_schema, document_name):
                     continue
                 else:
-                    cleaned[name] = self.remove_optional_nulls(
-                        item, child_schema, document_name
-                    )
+                    cleaned[name] = self.remove_optional_nulls(item, child_schema, document_name)
             return cleaned
 
         if isinstance(value, list):
             item_schema = schema.get("items")
             if isinstance(item_schema, dict):
-                return [
-                    self.remove_optional_nulls(item, item_schema, document_name)
-                    for item in value
-                ]
+                return [self.remove_optional_nulls(item, item_schema, document_name) for item in value]
             return value
 
         for branch in schema.get("anyOf", []):
@@ -281,9 +245,7 @@ class _OutputSchemaBuilder:
         if _schema_accepts_null(schema):
             return True
         return any(
-            self.accepts_null(branch, document_name)
-            for branch in schema.get("oneOf", [])
-            if isinstance(branch, dict)
+            self.accepts_null(branch, document_name) for branch in schema.get("oneOf", []) if isinstance(branch, dict)
         )
 
     def _select_union_branch(
@@ -300,18 +262,14 @@ class _OutputSchemaBuilder:
             if isinstance(reference, str):
                 candidate, branch_document = self._resolve(reference, document_name)
             candidate_type = candidate.get("type")
-            if candidate_type is not None and not _schema_matches_value_type(
-                candidate, value
-            ):
+            if candidate_type is not None and not _schema_matches_value_type(candidate, value):
                 continue
             properties = candidate.get("properties", {})
             if isinstance(value, dict) and isinstance(properties, Mapping):
                 required = set(candidate.get("required", []))
                 if not required.issubset(value):
                     continue
-                if candidate.get("additionalProperties") is False and set(value) - set(
-                    properties
-                ):
+                if candidate.get("additionalProperties") is False and set(value) - set(properties):
                     continue
                 score = len(required) + len(set(value).intersection(properties))
             else:
@@ -322,9 +280,7 @@ class _OutputSchemaBuilder:
         _, selected, selected_document = max(matches, key=lambda item: item[0])
         return selected, selected_document
 
-    def _resolve(
-        self, reference: str, document_name: str
-    ) -> tuple[dict[str, Any], str]:
+    def _resolve(self, reference: str, document_name: str) -> tuple[dict[str, Any], str]:
         target_name, separator, fragment = reference.partition("#")
         resolved_name = target_name or document_name
         if resolved_name not in self.documents:
@@ -344,9 +300,7 @@ class _OutputSchemaBuilder:
 def _schema_accepts_null(schema: dict[str, Any]) -> bool:
     """Return whether a strict-output child already permits JSON null."""
     schema_type = schema.get("type")
-    if schema_type == "null" or (
-        isinstance(schema_type, list) and "null" in schema_type
-    ):
+    if schema_type == "null" or (isinstance(schema_type, list) and "null" in schema_type):
         return True
     return any(
         _schema_accepts_null(branch)
@@ -364,13 +318,7 @@ def _merge_unconditional_all_of(schema: dict[str, Any]) -> dict[str, Any]:
     properties: dict[str, Any] = dict(schema.get("properties", {}))
     required = list(schema.get("required", []))
     for branch in branches:
-        if (
-            not isinstance(branch, dict)
-            or "$ref" in branch
-            or "if" in branch
-            or "then" in branch
-            or "else" in branch
-        ):
+        if not isinstance(branch, dict) or "$ref" in branch or "if" in branch or "then" in branch or "else" in branch:
             continue
         properties.update(branch.get("properties", {}))
         for name in branch.get("required", []):
@@ -423,22 +371,14 @@ def _validate_strict_schema_limits(schema: dict[str, Any]) -> None:
                 property_count += len(properties)
                 string_value_length += sum(len(name) for name in properties)
                 if value.get("additionalProperties") is not False:
-                    raise ValueError(
-                        "Structured output objects must set additionalProperties=false."
-                    )
+                    raise ValueError("Structured output objects must set additionalProperties=false.")
                 if set(value.get("required", [])) != set(properties):
-                    raise ValueError(
-                        "Structured output objects must require every declared property."
-                    )
+                    raise ValueError("Structured output objects must require every declared property.")
             if current_depth > 10:
-                raise ValueError(
-                    "Structured output schema exceeds the maximum object nesting depth of ten."
-                )
+                raise ValueError("Structured output schema exceeds the maximum object nesting depth of ten.")
             enum_values = value.get("enum", [])
             enum_value_count += len(enum_values)
-            string_value_length += sum(
-                len(item) for item in enum_values if isinstance(item, str)
-            )
+            string_value_length += sum(len(item) for item in enum_values if isinstance(item, str))
             if isinstance(value.get("const"), str):
                 string_value_length += len(value["const"])
             for child in value.values():
@@ -449,17 +389,11 @@ def _validate_strict_schema_limits(schema: dict[str, Any]) -> None:
 
     visit(schema)
     if property_count > 5000:
-        raise ValueError(
-            "Structured output schema exceeds the maximum of 5000 object properties."
-        )
+        raise ValueError("Structured output schema exceeds the maximum of 5000 object properties.")
     if enum_value_count > 1000:
-        raise ValueError(
-            "Structured output schema exceeds the maximum of 1000 enum values."
-        )
+        raise ValueError("Structured output schema exceeds the maximum of 1000 enum values.")
     if string_value_length > 120000:
-        raise ValueError(
-            "Structured output schema exceeds the maximum total string length of 120000."
-        )
+        raise ValueError("Structured output schema exceeds the maximum total string length of 120000.")
 
 
 def _is_structured_output_unsupported(error: Exception) -> bool:
@@ -509,12 +443,13 @@ class LLMClient:
         client: Any | None = None,
     ) -> None:
         settings = (config or Config()).section("llm")
-        self.model = model or settings.get("model")
+        resolved_model = model or settings.get("model")
+        if not isinstance(resolved_model, str) or not resolved_model.strip():
+            raise ValueError("LLM model must be configured.")
+        self.model: str = resolved_model
         resolved_api_key = api_key or settings.get("api_key")
         resolved_host = host or settings.get("host")
 
-        if not self.model:
-            raise ValueError("LLM model must be configured.")
         if client is None:
             if not resolved_api_key:
                 raise ValueError("LLM API key must be configured.")
@@ -542,10 +477,7 @@ class LLMClient:
         if response.get("stepType") != step_type:
             raise ValueError("LLM response stepType does not match the requested stage.")
         if errors:
-            detail = "; ".join(
-                f"/{'/'.join(map(str, error.absolute_path))}: {error.message}"
-                for error in errors[:5]
-            )
+            detail = "; ".join(f"/{'/'.join(map(str, error.absolute_path))}: {error.message}" for error in errors[:5])
             raise ValueError(f"LLM response does not match its schema: {detail}")
 
     @staticmethod
@@ -556,8 +488,7 @@ class LLMClient:
 
         schema_root = Path(__file__).resolve().parents[2] / "docs" / "schemas"
         documents = {
-            path.name: json.loads(path.read_text(encoding="utf-8"))
-            for path in schema_root.glob("*.schema.json")
+            path.name: json.loads(path.read_text(encoding="utf-8")) for path in schema_root.glob("*.schema.json")
         }
         builder = _OutputSchemaBuilder(documents, strict=True)
         schema = _stage_response_schema(step_type, documents)
@@ -573,14 +504,11 @@ class LLMClient:
         }
 
     @staticmethod
-    def _normalize_optional_nulls(
-        response: dict[str, Any], step_type: str
-    ) -> dict[str, Any]:
+    def _normalize_optional_nulls(response: dict[str, Any], step_type: str) -> dict[str, Any]:
         """Remove null placeholders used only to satisfy strict-schema optionality."""
         schema_root = Path(__file__).resolve().parents[2] / "docs" / "schemas"
         documents = {
-            path.name: json.loads(path.read_text(encoding="utf-8"))
-            for path in schema_root.glob("*.schema.json")
+            path.name: json.loads(path.read_text(encoding="utf-8")) for path in schema_root.glob("*.schema.json")
         }
         builder = _OutputSchemaBuilder(documents, strict=True)
         schema = _stage_response_schema(step_type, documents)
@@ -613,10 +541,14 @@ class LLMClient:
         }:
             raise ValueError("A supported step_type is required for the LLM call.")
 
-        context_text = context if isinstance(context, str) else json.dumps(
-            context,
-            ensure_ascii=False,
-            separators=(",", ":"),
+        context_text = (
+            context
+            if isinstance(context, str)
+            else json.dumps(
+                context,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
         )
         request: dict[str, Any] = {
             "model": self.model,
@@ -635,15 +567,12 @@ class LLMClient:
         for attempt in range(2):
             try:
                 response = self.client.responses.create(**request)
-            except Exception as exc:
-                if (
-                    selected_format.get("type") == "json_schema"
-                    and _is_structured_output_unsupported(exc)
-                ):
+            # any LLM or transport failure is reported per phase
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                if selected_format.get("type") == "json_schema" and _is_structured_output_unsupported(exc):
                     if step_type == "PUBLISH":
                         raise ValueError(
-                            "The configured LLM endpoint must support strict JSON Schema "
-                            "for the PUBLISH stage."
+                            "The configured LLM endpoint must support strict JSON Schema for the PUBLISH stage."
                         ) from exc
                     _LOGGER.debug(
                         "LLM endpoint отклонил json_schema для фазы %s; повтор запроса в JSON mode.",
@@ -656,6 +585,7 @@ class LLMClient:
                         _LOGGER.debug(
                             "Повторный LLM запрос фазы %s завершился исключением типа %s: %s",
                             step_type,
+                            type(fallback_exc).__name__,
                             _safe_debug_text(str(fallback_exc)),
                         )
                         raise
@@ -691,9 +621,10 @@ class LLMClient:
                     self._validate_response(parsed, step_type)
                 except ValueError:
                     if step_type != "PUBLISH" or attempt == 1:
-                        raise normalized_error
+                        raise normalized_error from None
                     _LOGGER.warning(
-                        "Ответ PUBLISH не прошёл локальную проверку; выполняется одна попытка исправления по ошибкам схемы."
+                        "Ответ PUBLISH не прошёл локальную проверку; "
+                        "выполняется одна попытка исправления по ошибкам схемы."
                     )
                     request["input"] = (
                         f"{original_input}\n\n"
@@ -723,10 +654,14 @@ class LLMClient:
         if not isinstance(context, (Mapping, str)):
             raise TypeError("LLM context must be a mapping or string.")
 
-        context_text = context if isinstance(context, str) else json.dumps(
-            context,
-            ensure_ascii=False,
-            separators=(",", ":"),
+        context_text = (
+            context
+            if isinstance(context, str)
+            else json.dumps(
+                context,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
         )
         _log_llm_request(prompt, context, "REPORT", model=str(self.model))
         try:
@@ -763,9 +698,7 @@ def _log_llm_request(
         return
     files = _file_metadata(context)
     if phase == "REPORT":
-        files.append(
-            {"fileName": "analysis_result.json", "reference": "analysis_result.json"}
-        )
+        files.append({"fileName": "analysis_result.json", "reference": "analysis_result.json"})
     _LOGGER.debug(
         "LLM запрос фазы %s, модель=%s: точный prompt:\n%s\nВходные файлы (только имена и ссылки): %s",
         phase,
@@ -817,17 +750,15 @@ def _file_metadata(context: Mapping[str, Any] | str) -> list[dict[str, str]]:
     return found
 
 
-def _is_file_reference(value: str, key: str) -> bool:
-    if key in {
+def _is_file_reference(_value: str, key: str) -> bool:
+    return key in {
         "sourceref",
         "sourcelocator",
         "inputrefs",
         "ref",
         "url",
         "uri",
-    } or key.endswith(("path", "ref")):
-        return True
-    return False
+    } or key.endswith(("path", "ref"))
 
 
 def _safe_reference(value: str) -> str:

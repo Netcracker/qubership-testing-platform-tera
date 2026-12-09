@@ -29,11 +29,14 @@ class LocalAnalysisStore:
 
     def write_json(self, reference: str, value: Any) -> str:
         """Write JSON as UTF-8 using the project's human-readable format."""
-        content = json.dumps(
-            value,
-            ensure_ascii=False,
-            indent=2,
-        ).encode("utf-8") + b"\n"
+        content = (
+            json.dumps(
+                value,
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            + b"\n"
+        )
         return self.write_bytes(reference, content)
 
     def read_bytes(self, reference: str) -> bytes:

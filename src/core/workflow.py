@@ -10,17 +10,17 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import yaml
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
-
 from src.agents.llm_client import LLMClient
 from src.config.config import Config
 from src.core.source_ingestion import SummaryIngestionError, SummarySourceIngestor
@@ -84,9 +84,7 @@ def _is_sensitive_debug_key(key: str) -> bool:
     return any(
         re.search(rf"(?:^|[^a-z0-9]){re.escape(marker)}(?:$|[^a-z0-9])", key.casefold())
         for marker in _SENSITIVE_DEBUG_KEYS
-    ) or key.casefold().replace("_", "").replace("-", "").endswith(
-        ("apikey", "accesskey")
-    )
+    ) or key.casefold().replace("_", "").replace("-", "").endswith(("apikey", "accesskey"))
 
 
 def _safe_debug_text(value: str) -> str:
@@ -107,9 +105,7 @@ def _safe_debug_reference(value: str) -> str:
         [
             (
                 key,
-                "<redacted>"
-                if _is_sensitive_debug_key(key)
-                else item,
+                "<redacted>" if _is_sensitive_debug_key(key) else item,
             )
             for key, item in parse_qsl(parts.query, keep_blank_values=True)
         ]
@@ -167,20 +163,14 @@ def _debug_value(value: Any, *, key: str | None = None) -> Any:
                     }
         for child_key, child_value in value.items():
             name = str(child_key)
-            if normalized_key in {"inputs", "contents"} and isinstance(
-                child_value, str
-            ):
-                result[name] = (
-                    f"<file content omitted: {len(child_value)} characters>"
-                )
+            if normalized_key in {"inputs", "contents"} and isinstance(child_value, str):
+                result[name] = f"<file content omitted: {len(child_value)} characters>"
             elif normalized_key in {"inputrefs", "refs"}:
                 if isinstance(child_value, str):
                     result[name] = _safe_debug_reference(child_value)
                 elif isinstance(child_value, (list, tuple)):
                     result[name] = [
-                        _safe_debug_reference(item)
-                        if isinstance(item, str)
-                        else _debug_value(item)
+                        _safe_debug_reference(item) if isinstance(item, str) else _debug_value(item)
                         for item in child_value
                     ]
                 else:
@@ -209,11 +199,7 @@ def _trace_workflow_method(method: Callable[..., Any]) -> Callable[..., Any]:
             return method(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
         bound.apply_defaults()
-        parameters = {
-            name: _debug_value(value, key=name)
-            for name, value in bound.arguments.items()
-            if name != "self"
-        }
+        parameters = {name: _debug_value(value, key=name) for name, value in bound.arguments.items() if name != "self"}
         instance = bound.arguments.get("self")
         workflow_context: dict[str, Any] = {}
         if instance is not None:
@@ -267,15 +253,9 @@ def _trace_workflow_methods(workflow_class: type[Any]) -> type[Any]:
         elif inspect.isfunction(member):
             setattr(workflow_class, name, _trace_workflow_method(member))
         elif isinstance(member, property):
-            getter = (
-                _trace_workflow_method(member.fget) if member.fget is not None else None
-            )
-            setter = (
-                _trace_workflow_method(member.fset) if member.fset is not None else None
-            )
-            deleter = (
-                _trace_workflow_method(member.fdel) if member.fdel is not None else None
-            )
+            getter = _trace_workflow_method(member.fget) if member.fget is not None else None
+            setter = _trace_workflow_method(member.fset) if member.fset is not None else None
+            deleter = _trace_workflow_method(member.fdel) if member.fdel is not None else None
             setattr(workflow_class, name, property(getter, setter, deleter, member.__doc__))
     return workflow_class
 
@@ -288,9 +268,7 @@ def _call_logged_method(
     """Trace a collaborator call using the same safe method logging as the workflow."""
     if argument_names is None:
         return _trace_workflow_method(method)(*args)
-    return _trace_workflow_method(method)(
-        **dict(zip(argument_names, args, strict=True))
-    )
+    return _trace_workflow_method(method)(**dict(zip(argument_names, args, strict=True)))
 
 
 def _is_markdown_report(value: str) -> bool:
@@ -298,10 +276,7 @@ def _is_markdown_report(value: str) -> bool:
     has_heading = any(line.startswith("#") for line in lines)
     has_table_header = any("|" in line for line in lines)
     has_table_separator = any(
-        "|" in line
-        and all(character in "|:- " for character in line)
-        and "-" in line
-        for line in lines
+        "|" in line and all(character in "|:- " for character in line) and "-" in line for line in lines
     )
     return has_heading and has_table_header and has_table_separator
 
@@ -325,9 +300,7 @@ class InputFile:
 class TestInputResolver(Protocol):
     """Resolve test inputs as sequential PREPARE steps."""
 
-    def resolve_test_run(
-        self, test: Mapping[str, Any], summary: Mapping[str, Any]
-    ) -> InputFile | None:
+    def resolve_test_run(self, test: Mapping[str, Any], summary: Mapping[str, Any]) -> InputFile | None:
         """Resolve the TestRun report for one test."""
 
     def resolve_test_case(
@@ -338,9 +311,7 @@ class TestInputResolver(Protocol):
     ) -> InputFile | None:
         """Resolve the TestCase using the TestRun report."""
 
-    def resolve_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         """Resolve direct TestCase dependencies; this step is optional."""
 
     def resolve_test_description(
@@ -368,11 +339,10 @@ class StubTestInputResolver:
             "testCaseDependencies": [],
         }
 
-    def resolve_test_run(
-        self, test: Mapping[str, Any], summary: Mapping[str, Any]
-    ) -> InputFile | None:
+    def resolve_test_run(self, test: Mapping[str, Any], summary: Mapping[str, Any]) -> InputFile | None:
         del test, summary
-        return None
+        # mypy requires an explicit return for a non-None return type
+        return None  # pylint: disable=useless-return
 
     def resolve_test_case(
         self,
@@ -381,11 +351,10 @@ class StubTestInputResolver:
         summary: Mapping[str, Any],
     ) -> InputFile | None:
         del test_run, test, summary
-        return None
+        # mypy requires an explicit return for a non-None return type
+        return None  # pylint: disable=useless-return
 
-    def resolve_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         del test_case
         return []
 
@@ -396,7 +365,8 @@ class StubTestInputResolver:
         summary: Mapping[str, Any],
     ) -> InputFile | None:
         del test_case, test, summary
-        return None
+        # mypy requires an explicit return for a non-None return type
+        return None  # pylint: disable=useless-return
 
 
 class LLMStageClient(Protocol):
@@ -417,9 +387,7 @@ class LLMStageClient(Protocol):
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
-        "+00:00", "Z"
-    )
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _sha256(content: bytes) -> str:
@@ -440,16 +408,11 @@ def _load_schema_registry() -> Registry:
 def _validate_schema(value: Any, schema_name: str, registry: Registry) -> None:
     try:
         schema = json.loads((_SCHEMA_ROOT / schema_name).read_text(encoding="utf-8"))
-        errors = list(
-            Draft202012Validator(schema, registry=registry).iter_errors(value)
-        )
+        errors = list(Draft202012Validator(schema, registry=registry).iter_errors(value))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise WorkflowError(f"Cannot validate against '{schema_name}': {exc}") from exc
     if errors:
-        details = "; ".join(
-            f"/{'/'.join(map(str, error.absolute_path))}: {error.message}"
-            for error in errors[:5]
-        )
+        details = "; ".join(f"/{'/'.join(map(str, error.absolute_path))}: {error.message}" for error in errors[:5])
         raise WorkflowError(f"Value does not match {schema_name}: {details}")
 
 
@@ -467,12 +430,9 @@ def _display_result(result: Mapping[str, Any]) -> str:
         diagnosis = item.get("diagnosis") or {}
         cause = diagnosis.get("rootCause") or {}
         lines.append(
-            "- {test}: {status}; validation {validation}; category {category}".format(
-                test=item.get("testCaseId", "(unknown test)"),
-                status=item.get("analysisStatus", "UNKNOWN"),
-                validation=(item.get("validation") or {}).get("status", "UNKNOWN"),
-                category=diagnosis.get("failureCategory", "UNKNOWN"),
-            )
+            f"- {item.get('testCaseId', '(unknown test)')}: {item.get('analysisStatus', 'UNKNOWN')}; "
+            f"validation {(item.get('validation') or {}).get('status', 'UNKNOWN')}; "
+            f"category {diagnosis.get('failureCategory', 'UNKNOWN')}"
         )
         if cause.get("summary"):
             lines.append(f"  Root cause: {cause['summary']}")
@@ -500,17 +460,11 @@ class WorkflowRunner:
         on_analysis_id: Callable[[str], None] | None = None,
         on_context_created: Callable[[str, Path], None] | None = None,
         on_resume_started: Callable[[str, str], None] | None = None,
-        event_reporter: (
-            WorkflowEventReporter | Callable[[WorkflowEvent], None] | None
-        ) = None,
+        event_reporter: (WorkflowEventReporter | Callable[[WorkflowEvent], None] | None) = None,
     ) -> None:
         self.project_root = Path(project_root or _PROJECT_ROOT).expanduser().resolve()
-        self.analysis_root = Path(
-            analysis_root or self.project_root / "analysis"
-        ).expanduser().resolve()
-        self.ingestor = ingestor or SummarySourceIngestor(
-            analysis_root=self.analysis_root
-        )
+        self.analysis_root = Path(analysis_root or self.project_root / "analysis").expanduser().resolve()
+        self.ingestor = ingestor or SummarySourceIngestor(analysis_root=self.analysis_root)
         if input_resolver is None:
             try:
                 config = Config(self.project_root / "config" / "config.yaml")
@@ -519,20 +473,12 @@ class WorkflowRunner:
                 raise WorkflowError(f"Cannot configure test input resolver: {exc}") from exc
         self.input_resolver = input_resolver
         self.llm_client = llm_client
-        self.cancel_event = (
-            cancel_event if cancel_event is not None else threading.Event()
-        )
-        self.cancellation_lock = (
-            cancellation_lock
-            if cancellation_lock is not None
-            else threading.RLock()
-        )
+        self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
+        self.cancellation_lock = cancellation_lock if cancellation_lock is not None else threading.RLock()
         self.on_analysis_id = on_analysis_id
         self.on_context_created = on_context_created
         self.on_resume_started = on_resume_started
-        self.event_reporter = (
-            event_reporter if event_reporter is not None else ConsoleReporter()
-        )
+        self.event_reporter = event_reporter if event_reporter is not None else ConsoleReporter()
         self._active_phase_name: str | None = None
         self._active_test_case_id: str | None = None
         self._registry = _load_schema_registry()
@@ -540,9 +486,7 @@ class WorkflowRunner:
     def start(self, summary_source: str) -> dict[str, Any]:
         """Ingest a summary and run its workflow until completion or a wait."""
         _LOGGER.info("Analysis workflow started.")
-        self._emit_event(
-            WorkflowEventType.ANALYSIS_STARTED, "Начат анализ summary."
-        )
+        self._emit_event(WorkflowEventType.ANALYSIS_STARTED, "Начат анализ summary.")
         self._emit_event(
             WorkflowEventType.PHASE_STARTED,
             "Подготовка анализа началась.",
@@ -552,8 +496,7 @@ class WorkflowRunner:
             prepared = _call_logged_method(self.ingestor.ingest, summary_source)
             self._emit_event(
                 WorkflowEventType.ARTIFACT_CREATED,
-                "Snapshot summary и manifest сохранены. "
-                f"Analysis ID: {prepared['analysisId']}",
+                f"Snapshot summary и manifest сохранены. Analysis ID: {prepared['analysisId']}",
                 phase="PREPARE_SUMMARY",
                 analysis_id=str(prepared["analysisId"]),
                 analysis_directory=str(prepared["analysisDirectory"]),
@@ -565,11 +508,7 @@ class WorkflowRunner:
                 WorkflowEventType.PHASE_FAILED,
                 "Фаза завершилась ошибкой; подробности записаны в журнал.",
                 phase=self._active_phase_name,
-                analysis_id=(
-                    str(prepared["analysisId"])
-                    if "prepared" in locals()
-                    else None
-                ),
+                analysis_id=(str(prepared["analysisId"]) if "prepared" in locals() else None),
                 test_case_id=self._active_test_case_id,
                 error="Подробности записаны в журнал.",
             )
@@ -595,19 +534,14 @@ class WorkflowRunner:
         self._validate_resume_context(store, state)
         if state["orchestration"]["steps"][0]["stepCommitted"]:
             try:
-                prepared_step = json.loads(
-                    store.read_bytes(state["orchestration"]["steps"][0]["resultRef"])
-                )
+                prepared_step = json.loads(store.read_bytes(state["orchestration"]["steps"][0]["resultRef"]))
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise WorkflowError("Cannot read committed PREPARE_SUMMARY step.") from exc
             _validate_schema(prepared_step, "step-result.schema.json", self._registry)
             if prepared_step != state["orchestration"]["steps"][0]:
                 raise WorkflowError("Committed PREPARE_SUMMARY step is inconsistent.")
         summary_ref = state["inputs"]["summaryTestRunReport"]["ref"]
-        if (
-            state["orchestration"]["steps"][0].get("inputRefs")
-            != [summary_ref, state["inputs"]["manifestRef"]]
-        ):
+        if state["orchestration"]["steps"][0].get("inputRefs") != [summary_ref, state["inputs"]["manifestRef"]]:
             raise WorkflowError("PREPARE_SUMMARY inputs do not match the saved state.")
         try:
             summary_bytes = store.read_bytes(summary_ref)
@@ -705,9 +639,7 @@ class WorkflowRunner:
             raise WorkflowError(f"Multiple analysis contexts found for id:{analysis_id}.")
         return matches[0]
 
-    def _validate_resume_context(
-        self, store: LocalAnalysisStore, state: Mapping[str, Any]
-    ) -> None:
+    def _validate_resume_context(self, store: LocalAnalysisStore, state: Mapping[str, Any]) -> None:
         """Reject resumes when the runtime contract differs from the saved run."""
         run_context = state.get("runContext")
         if not isinstance(run_context, Mapping):
@@ -727,9 +659,7 @@ class WorkflowRunner:
             raise WorkflowError("Current run context differs from the saved analysis.")
         if not isinstance(state.get("checkpoint"), Mapping):
             raise WorkflowError("Saved checkpoint is invalid.")
-        if store.analysis_directory.is_symlink() or not store.analysis_directory.is_relative_to(
-            self.analysis_root
-        ):
+        if store.analysis_directory.is_symlink() or not store.analysis_directory.is_relative_to(self.analysis_root):
             raise WorkflowError("Analysis directory must not be a symbolic link.")
 
     def _validate_resume_snapshots(
@@ -770,8 +700,7 @@ class WorkflowRunner:
             ):
                 if test_state["inputs"][input_name] != input_record[input_name]:
                     raise WorkflowError(
-                        f"Saved {input_name} references disagree for test "
-                        f"'{test_state['testCaseId']}'."
+                        f"Saved {input_name} references disagree for test '{test_state['testCaseId']}'."
                     )
             for step in test_state["workflow"]["steps"]:
                 if not step.get("stepCommitted"):
@@ -784,11 +713,7 @@ class WorkflowRunner:
                 if ref is not None:
                     references.add(ref)
             references.update(input_record["testCaseDependencies"])
-        sources_by_ref = {
-            source["snapshotRef"]: source
-            for source in sources
-            if isinstance(source, Mapping)
-        }
+        sources_by_ref = {source["snapshotRef"]: source for source in sources if isinstance(source, Mapping)}
         for ref in references:
             source = sources_by_ref.get(ref)
             if not isinstance(source, Mapping):
@@ -813,9 +738,7 @@ class WorkflowRunner:
                     return str(source["sourceLocator"])
         return ""
 
-    def _next_uncommitted_step(
-        self, state: Mapping[str, Any]
-    ) -> dict[str, Any] | None:
+    def _next_uncommitted_step(self, state: Mapping[str, Any]) -> dict[str, Any] | None:
         """Return the first uncommitted step in workflow order, independent of status."""
         for test_state in state.get("tests", []):
             if not isinstance(test_state, Mapping):
@@ -824,26 +747,18 @@ class WorkflowRunner:
                 if not step.get("stepCommitted"):
                     return step
         for step in state.get("orchestration", {}).get("steps", []):
-            if step.get("stepType") == "PUBLISH" and not step.get(
-                "stepCommitted"
-            ):
+            if step.get("stepType") == "PUBLISH" and not step.get("stepCommitted"):
                 return step
         for step in state.get("orchestration", {}).get("steps", []):
-            if step.get("stepType") == "REPORT" and not step.get(
-                "stepCommitted"
-            ):
+            if step.get("stepType") == "REPORT" and not step.get("stepCommitted"):
                 return step
         return None
 
-    def _validate_reusable_steps(
-        self, store: LocalAnalysisStore, state: Mapping[str, Any]
-    ) -> None:
+    def _validate_reusable_steps(self, store: LocalAnalysisStore, state: Mapping[str, Any]) -> None:
         """Validate committed step files before reusing their outputs."""
-        steps = [
-            step
-            for test_state in state["tests"]
-            for step in test_state["workflow"]["steps"]
-        ] + list(state["orchestration"]["steps"])
+        steps = [step for test_state in state["tests"] for step in test_state["workflow"]["steps"]] + list(
+            state["orchestration"]["steps"]
+        )
         for step in steps:
             if not step.get("stepCommitted"):
                 continue
@@ -886,9 +801,7 @@ class WorkflowRunner:
             except ValueError as exc:
                 raise WorkflowError("Committed REPORT artifact is unavailable.") from exc
             try:
-                report_content = json.loads(
-                    store.read_bytes(report_step["resultRef"])
-                )
+                report_content = json.loads(store.read_bytes(report_step["resultRef"]))
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise WorkflowError("Cannot read committed REPORT step.") from exc
             _validate_schema(report_content, "step-result.schema.json", self._registry)
@@ -913,9 +826,7 @@ class WorkflowRunner:
         step = test_state["workflow"]["steps"][step_index]
         manifest_sources = manifest.get("sources", [])
         sources_by_ref = {
-            source.get("snapshotRef"): source
-            for source in manifest_sources
-            if isinstance(source, Mapping)
+            source.get("snapshotRef"): source for source in manifest_sources if isinstance(source, Mapping)
         }
         if phase == "TEST_CASE":
             refs = [
@@ -957,9 +868,7 @@ class WorkflowRunner:
                 test_case_source = sources_by_ref.get(test_case_ref)
                 if not isinstance(test_case_source, Mapping):
                     raise WorkflowError("TestCase snapshot is missing from the input manifest.")
-                loaded_files[test_case_ref] = InputFile(
-                    str(test_case_source["sourceLocator"]), test_case_content
-                )
+                loaded_files[test_case_ref] = InputFile(str(test_case_source["sourceLocator"]), test_case_content)
             input_file = loaded_files[test_case_ref]
             dependency_refs = test_state["inputs"].get("testCaseDependencies", [])
             dependencies = [
@@ -1093,7 +1002,8 @@ class WorkflowRunner:
                 self.event_reporter(event)
             else:
                 self.event_reporter.report(event)
-        except Exception as exc:
+        # a broken reporter must not fail the analysis
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             _LOGGER.warning(
                 "Workflow event reporter failed (%s); workflow continues.",
                 type(exc).__name__,
@@ -1125,7 +1035,6 @@ class WorkflowRunner:
         if existing_state is None:
             state = self._initial_state(
                 prepared=prepared,
-                summary=summary,
                 summary_bytes=summary_bytes,
                 tests=tests,
                 execution_id=execution_id,
@@ -1161,8 +1070,7 @@ class WorkflowRunner:
             self.on_context_created(analysis_id, analysis_directory)
         self._emit_event(
             WorkflowEventType.PHASE_COMPLETED,
-            "Состояние анализа создано; тестов в очереди: "
-            f"{len(tests)}.",
+            f"Состояние анализа создано; тестов в очереди: {len(tests)}.",
             phase="PREPARE_SUMMARY",
             analysis_id=analysis_id,
             result_summary=f"Тестов в очереди: {len(tests)}",
@@ -1182,10 +1090,7 @@ class WorkflowRunner:
                 self._active_phase_name = "PROCESS_TESTS"
                 self._active_test_case_id = str(test["testCaseId"])
                 test_state = state["tests"][index]
-                all_test_steps_committed = all(
-                    step["stepCommitted"]
-                    for step in test_state["workflow"]["steps"]
-                )
+                all_test_steps_committed = all(step["stepCommitted"] for step in test_state["workflow"]["steps"])
                 if all_test_steps_committed:
                     test["committedResult"] = self._committed_test_result(test_state)
                     test_state["analysisStatus"] = "COMPLETED"
@@ -1237,9 +1142,7 @@ class WorkflowRunner:
                 )
                 self._raise_if_cancel_requested()
                 if inputs["missing"]:
-                    _LOGGER.warning(
-                        "Analysis paused because required test inputs are unavailable."
-                    )
+                    _LOGGER.warning("Analysis paused because required test inputs are unavailable.")
                     self._wait_for_data(
                         store=store,
                         state=state,
@@ -1273,15 +1176,13 @@ class WorkflowRunner:
                             *state["orchestration"]["steps"][1]["inputRefs"],
                             *(
                                 step["resultRef"]
-                                for step in test_state["workflow"]["steps"][:len(_INPUT_PHASES)]
+                                for step in test_state["workflow"]["steps"][: len(_INPUT_PHASES)]
                                 if isinstance(step.get("resultRef"), str)
                             ),
                             *(
                                 ref
                                 for value in test_state["inputs"].values()
-                                for ref in (
-                                    value if isinstance(value, list) else [value]
-                                )
+                                for ref in (value if isinstance(value, list) else [value])
                             ),
                         ]
                     )
@@ -1300,12 +1201,8 @@ class WorkflowRunner:
                     test_state["workflow"]["planStatus"] = "COMPLETED"
                     test_state["workflow"]["updatedAt"] = _utc_now()
                     state["progress"]["completedTests"] = index + 1
-                    previous_checkpoint = json.loads(
-                        json.dumps(state["checkpoint"])
-                    )
-                    previous_progress = json.loads(
-                        json.dumps(state["progress"])
-                    )
+                    previous_checkpoint = json.loads(json.dumps(state["checkpoint"]))
+                    previous_progress = json.loads(json.dumps(state["progress"]))
                     self._set_checkpoint(
                         state,
                         test["testCaseId"],
@@ -1328,11 +1225,7 @@ class WorkflowRunner:
                     test_case_id=test["testCaseId"],
                     test_index=index + 1,
                     test_total=len(tests),
-                    next_step=(
-                        "Следующий тест"
-                        if index + 1 < len(tests)
-                        else "PUBLISH"
-                    ),
+                    next_step=("Следующий тест" if index + 1 < len(tests) else "PUBLISH"),
                 )
                 self._active_test_case_id = None
 
@@ -1345,8 +1238,6 @@ class WorkflowRunner:
                     saved_result = json.loads(store.read_bytes(result_ref))
                 except ValueError:
                     saved_result = None
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise WorkflowError("Cannot read the committed PUBLISH result.") from exc
                 if saved_result is None:
                     _validate_schema(result, "analysis-result.schema.json", self._registry)
                     result_ref = store.write_json(result_ref, result)
@@ -1402,7 +1293,8 @@ class WorkflowRunner:
                     )
                 except _CancellationRequested:
                     raise
-                except Exception as exc:
+                # the JSON result is kept and REPORT can be retried
+                except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                     _LOGGER.warning(
                         "REPORT generation failed (%s); analysis result is preserved.",
                         type(exc).__name__,
@@ -1422,15 +1314,11 @@ class WorkflowRunner:
                     )
 
             if report is not None and not report_was_committed:
-                committed_report_step = json.loads(
-                    json.dumps(report_step)
-                )
+                committed_report_step = json.loads(json.dumps(report_step))
                 try:
                     with self.cancellation_lock:
                         self._raise_if_cancel_requested()
-                        report_ref = store.write_bytes(
-                            "analysis_report.md", report.encode("utf-8")
-                        )
+                        report_ref = store.write_bytes("analysis_report.md", report.encode("utf-8"))
                         report_step["stepStatus"] = "COMPLETED"
                         report_step["completedAt"] = _utc_now()
                         report_step["resultRef"] = "steps/step-report.json"
@@ -1448,12 +1336,11 @@ class WorkflowRunner:
                             )
                         )
                         self._write_state(store, state)
-                except Exception as exc:
+                # the JSON result is kept and REPORT can be retried
+                except Exception as exc:  # pylint: disable=broad-exception-caught
                     try:
                         state.clear()
-                        state.update(
-                            json.loads(store.read_bytes("analysis-context.json"))
-                        )
+                        state.update(json.loads(store.read_bytes("analysis-context.json")))
                     except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
                         state["orchestration"]["steps"][3] = committed_report_step
                     _LOGGER.warning(
@@ -1464,7 +1351,7 @@ class WorkflowRunner:
                     self._allow_report_resume(state)
                     with self.cancellation_lock:
                         if self.cancel_event.is_set():
-                            raise _CancellationRequested
+                            raise _CancellationRequested from exc
                         self._write_state(store, state)
                     report = None
                     report_ref = None
@@ -1497,7 +1384,8 @@ class WorkflowRunner:
                         result_summary="Отчёт готов к доставке в OpenCode.",
                         next_step="ANALYSIS_COMPLETED",
                     )
-            except Exception as exc:
+            # the published result stays committed
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 if isinstance(exc, _CancellationRequested):
                     raise
                 _LOGGER.warning(
@@ -1535,9 +1423,7 @@ class WorkflowRunner:
             try:
                 persisted_state = json.loads(store.read_bytes("analysis-context.json"))
             except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise WorkflowError(
-                    "Cannot restore the last committed state after cancellation."
-                ) from exc
+                raise WorkflowError("Cannot restore the last committed state after cancellation.") from exc
             state.clear()
             state.update(persisted_state)
             self._record_cancellation(store, state)
@@ -1560,10 +1446,7 @@ class WorkflowRunner:
             }
         except Exception as exc:
             _LOGGER.warning("Analysis workflow failed (%s).", type(exc).__name__)
-            if not (
-                state.get("status") == "COMPLETED"
-                and self._active_phase_name == "REPORT"
-            ):
+            if not (state.get("status") == "COMPLETED" and self._active_phase_name == "REPORT"):
                 self._record_failure(store, state, exc)
             if isinstance(exc, WorkflowError):
                 raise
@@ -1602,17 +1485,13 @@ class WorkflowRunner:
         occurrences: dict[str, int] = {}
         for source_index, item in enumerate(details):
             if not isinstance(item, dict):
-                raise WorkflowError(
-                    f"Summary test_details[{source_index}] must be an object."
-                )
+                raise WorkflowError(f"Summary test_details[{source_index}] must be an object.")
             status = str(item.get("status", "")).upper()
             if status not in _ELIGIBLE_STATUSES:
                 continue
             identity = self._test_identity(item)
             if identity is None:
-                raise WorkflowError(
-                    f"Eligible summary entry at index {source_index} has no test identifier."
-                )
+                raise WorkflowError(f"Eligible summary entry at index {source_index} has no test identifier.")
             occurrence = occurrences.get(identity, 0) + 1
             occurrences[identity] = occurrence
             test_case_id = identity if occurrence == 1 else f"{identity}#{occurrence}"
@@ -1652,9 +1531,7 @@ class WorkflowRunner:
                     parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
                     if parsed.tzinfo is None:
                         parsed = parsed.replace(tzinfo=timezone.utc)
-                    return parsed.astimezone(timezone.utc).isoformat().replace(
-                        "+00:00", "Z"
-                    )
+                    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
                 except ValueError:
                     pass
         return _utc_now()
@@ -1663,7 +1540,6 @@ class WorkflowRunner:
         self,
         *,
         prepared: Mapping[str, Any],
-        summary: Mapping[str, Any],
         summary_bytes: bytes,
         tests: list[dict[str, Any]],
         execution_id: str,
@@ -1678,7 +1554,7 @@ class WorkflowRunner:
         input_tests: dict[str, Any] = {}
         for order, test in enumerate(tests, start=1):
             test_id = test["testCaseId"]
-            steps = []
+            steps: list[dict[str, Any]] = []
             for phase_index, phase in enumerate(_TEST_PHASES, start=1):
                 step = self._new_step(
                     step_id=f"step-{order:04d}-{phase.lower()}",
@@ -1785,13 +1661,13 @@ class WorkflowRunner:
         config_hash = self._file_hash(self.project_root / "config" / "config.yaml")
         opencode_hash = self._file_hash(self.project_root / "opencode.json")
         cloud_enabled = self._cloud_enabled()
-        state = {
+        state: dict[str, Any] = {
             "schemaVersion": "1.0",
             "identity": {
                 "analysisId": analysis_id,
                 "testRunExecutionId": execution_id,
             },
-            "status": "IN_PROGRESS" if tests else "IN_PROGRESS",
+            "status": "IN_PROGRESS",
             "createdAt": now,
             "updatedAt": now,
             "queue": {"order": queue_ids, "currentIndex": 0},
@@ -1799,22 +1675,14 @@ class WorkflowRunner:
                 "totalTests": len(tests),
                 "completedTests": 0,
                 "currentTestId": queue_ids[0] if queue_ids else None,
-                "currentStepId": (
-                    test_states[0]["workflow"]["steps"][0]["stepId"]
-                    if test_states
-                    else None
-                ),
+                "currentStepId": (test_states[0]["workflow"]["steps"][0]["stepId"] if test_states else None),
                 "lastUpdatedAt": now,
             },
             "checkpoint": {
                 "checkpointId": f"checkpoint-{analysis_id}-0",
                 "createdAt": now,
                 "activeTestCaseId": queue_ids[0] if queue_ids else None,
-                "activeStepId": (
-                    test_states[0]["workflow"]["steps"][0]["stepId"]
-                    if test_states
-                    else "step-publish"
-                ),
+                "activeStepId": (test_states[0]["workflow"]["steps"][0]["stepId"] if test_states else "step-publish"),
                 "lastCompletedStepId": "step-prepare-summary",
             },
             "orchestration": {
@@ -1935,7 +1803,7 @@ class WorkflowRunner:
         test_state: dict[str, Any],
     ) -> dict[str, Any]:
         """Получает, сохраняет и регистрирует входные файлы теста."""
-        contents: dict[str, str] = {}
+        contents: dict[str, Any] = {}
         manifest_ref = str(state["inputs"]["manifestRef"])
         manifest_path = store.analysis_directory / manifest_ref
         manifest = json.loads(store.read_bytes(manifest_ref))
@@ -1996,28 +1864,19 @@ class WorkflowRunner:
             step["missingInformation"] = []
             step["inputRefs"] = (
                 [previous_step["resultRef"]]
-                if previous_step is not None
-                and isinstance(previous_step.get("resultRef"), str)
-                else (
-                    [str(state["inputs"]["summaryTestRunReport"]["ref"])]
-                    if phase == "TEST_RUN"
-                    else []
-                )
+                if previous_step is not None and isinstance(previous_step.get("resultRef"), str)
+                else ([str(state["inputs"]["summaryTestRunReport"]["ref"])] if phase == "TEST_RUN" else [])
             )
             test_state["progress"]["currentStepId"] = step["stepId"]
             state["progress"]["currentStepId"] = step["stepId"]
-            self._set_checkpoint(
-                state, test["testCaseId"], step["stepId"], now=_utc_now()
-            )
+            self._set_checkpoint(state, test["testCaseId"], step["stepId"], now=_utc_now())
             with self.cancellation_lock:
                 self._raise_if_cancel_requested()
                 self._write_state(store, state)
 
             resolver_method = getattr(self.input_resolver, methods[phase], None)
             if not callable(resolver_method):
-                raise WorkflowError(
-                    f"Input resolver does not implement {methods[phase]}()."
-                )
+                raise WorkflowError(f"Input resolver does not implement {methods[phase]}().")
             if phase == "TEST_RUN":
                 source_file = _call_logged_method(
                     resolver_method,
@@ -2069,9 +1928,7 @@ class WorkflowRunner:
                 }
             self._raise_if_cancel_requested()
             if not isinstance(source_file, InputFile):
-                raise WorkflowError(
-                    f"Input resolver returned an invalid {input_name} value."
-                )
+                raise WorkflowError(f"Input resolver returned an invalid {input_name} value.")
 
             file_name = Path(source_file.source_locator.replace("\\", "/")).name
             if not file_name or file_name in {".", ".."}:
@@ -2079,9 +1936,7 @@ class WorkflowRunner:
             ref = f"inputs/tests/{test_key}/{input_name}/{file_name}"
             store.write_bytes(ref, source_file.content)
             snapshot_content = store.read_bytes(ref)
-            resolved_inputs[input_name] = InputFile(
-                source_file.source_locator, snapshot_content
-            )
+            resolved_inputs[input_name] = InputFile(source_file.source_locator, snapshot_content)
             digest = _sha256(source_file.content)
             manifest["sources"].append(
                 {
@@ -2098,13 +1953,9 @@ class WorkflowRunner:
             used_refs.append(ref)
             if phase == "TEST_CASE":
                 test_state["testCasePath"] = source_file.source_locator
-                dependency_method = getattr(
-                    self.input_resolver, "resolve_test_case_dependencies", None
-                )
+                dependency_method = getattr(self.input_resolver, "resolve_test_case_dependencies", None)
                 if not callable(dependency_method):
-                    raise WorkflowError(
-                        "Input resolver does not implement resolve_test_case_dependencies()."
-                    )
+                    raise WorkflowError("Input resolver does not implement resolve_test_case_dependencies().")
                 dependencies = _call_logged_method(
                     dependency_method,
                     resolved_inputs[input_name],
@@ -2114,19 +1965,17 @@ class WorkflowRunner:
                 if not isinstance(dependencies, (list, tuple)) or any(
                     not isinstance(item, InputFile) for item in dependencies
                 ):
-                    raise WorkflowError(
-                        "Input resolver returned invalid TestCase dependencies."
-                    )
+                    raise WorkflowError("Input resolver returned invalid TestCase dependencies.")
                 dependency_refs: list[str] = []
                 dependency_hashes: list[str] = []
                 dependency_contents: list[dict[str, str]] = []
                 for dependency_index, dependency in enumerate(dependencies):
-                    dependency_name = Path(
-                        dependency.source_locator.replace("\\", "/")
-                    ).name or f"dependency-{dependency_index:04d}.txt"
+                    dependency_name = (
+                        Path(dependency.source_locator.replace("\\", "/")).name
+                        or f"dependency-{dependency_index:04d}.txt"
+                    )
                     dependency_ref = (
-                        f"inputs/tests/{test_key}/testCaseDependencies/"
-                        f"{dependency_index:04d}/{dependency_name}"
+                        f"inputs/tests/{test_key}/testCaseDependencies/{dependency_index:04d}/{dependency_name}"
                     )
                     store.write_bytes(dependency_ref, dependency.content)
                     dependency_hash = _sha256(dependency.content)
@@ -2186,22 +2035,14 @@ class WorkflowRunner:
                     ]
                 )
             )
-            old_manifest = (
-                store.read_bytes(manifest_ref)
-                if manifest_path.exists()
-                else None
-            )
+            old_manifest = store.read_bytes(manifest_ref) if manifest_path.exists() else None
             old_step = (
-                store.read_bytes(step["resultRef"])
-                if (store.analysis_directory / step["resultRef"]).exists()
-                else None
+                store.read_bytes(step["resultRef"]) if (store.analysis_directory / step["resultRef"]).exists() else None
             )
             with self.cancellation_lock:
                 if self.cancel_event.is_set():
                     state.clear()
-                    state.update(
-                        json.loads(store.read_bytes("analysis-context.json"))
-                    )
+                    state.update(json.loads(store.read_bytes("analysis-context.json")))
                     if old_manifest is not None:
                         store.write_bytes(manifest_ref, old_manifest)
                     if old_step is not None:
@@ -2231,11 +2072,7 @@ class WorkflowRunner:
                 analysis_id=str(state["identity"]["analysisId"]),
                 test_case_id=test["testCaseId"],
                 result_summary=f"Сохранённых входов: {len(used_refs)}",
-                next_step=(
-                    _INPUT_PHASES[step_index + 1]
-                    if step_index + 1 < len(_INPUT_PHASES)
-                    else _LLM_PHASES[0]
-                ),
+                next_step=(_INPUT_PHASES[step_index + 1] if step_index + 1 < len(_INPUT_PHASES) else _LLM_PHASES[0]),
             )
             previous_step = step
 
@@ -2363,9 +2200,7 @@ class WorkflowRunner:
             ]
             test_state["progress"]["currentStepId"] = step["stepId"]
             state["progress"]["currentStepId"] = step["stepId"]
-            self._set_checkpoint(
-                state, test["testCaseId"], step["stepId"], now=_utc_now()
-            )
+            self._set_checkpoint(state, test["testCaseId"], step["stepId"], now=_utc_now())
             self._write_state(store, state)
 
             context = self._stage_context(
@@ -2401,9 +2236,7 @@ class WorkflowRunner:
                     "conformance-matrix.schema.json",
                     self._registry,
                 )
-                test_state["validation"] = self._aggregate_validation(
-                    output["matrix"]
-                )
+                test_state["validation"] = self._aggregate_validation(output["matrix"])
                 step_output = {"matrix": output["matrix"]}
             elif stage == "ANALYZE_EXECUTION":
                 _validate_schema(
@@ -2439,13 +2272,9 @@ class WorkflowRunner:
                 test_state["checkpoint"]["lastCompletedStepId"] = step["stepId"]
                 state["checkpoint"]["lastCompletedStepId"] = step["stepId"]
                 next_step = (
-                    test_state["workflow"]["steps"][stage_index + 1]
-                    if stage_index + 1 < len(_TEST_PHASES)
-                    else None
+                    test_state["workflow"]["steps"][stage_index + 1] if stage_index + 1 < len(_TEST_PHASES) else None
                 )
-                test_state["checkpoint"]["resumeFromStepId"] = (
-                    next_step["stepId"] if next_step else None
-                )
+                test_state["checkpoint"]["resumeFromStepId"] = next_step["stepId"] if next_step else None
                 if next_step:
                     next_step["dependencies"] = [step["stepId"]]
                     test_state["progress"]["currentStepId"] = next_step["stepId"]
@@ -2469,16 +2298,9 @@ class WorkflowRunner:
                 execution_summary = step_output["analysis"].get("executionSummary")
                 if isinstance(execution_summary, str) and execution_summary.strip():
                     compact_summary = " ".join(execution_summary.split())
-                    result_summary = (
-                        compact_summary[:157] + "..."
-                        if len(compact_summary) > 160
-                        else compact_summary
-                    )
+                    result_summary = compact_summary[:157] + "..." if len(compact_summary) > 160 else compact_summary
             elif stage == "CLASSIFY_FAILURE":
-                result_summary = (
-                    "Категория: "
-                    f"{step_output['diagnosis']['failureCategory']}"
-                )
+                result_summary = f"Категория: {step_output['diagnosis']['failureCategory']}"
             next_llm_index = stage_index - stage_offset + 1
             self._emit_event(
                 WorkflowEventType.PHASE_COMPLETED,
@@ -2488,9 +2310,7 @@ class WorkflowRunner:
                 test_case_id=test["testCaseId"],
                 result_summary=result_summary,
                 next_step=(
-                    _LLM_PHASES[next_llm_index]
-                    if next_llm_index < len(_LLM_PHASES)
-                    else "Следующий тест или PUBLISH"
+                    _LLM_PHASES[next_llm_index] if next_llm_index < len(_LLM_PHASES) else "Следующий тест или PUBLISH"
                 ),
             )
 
@@ -2510,12 +2330,8 @@ class WorkflowRunner:
                 "failureCategory": diagnosis["failureCategory"],
                 "rootCause": diagnosis["rootCause"],
                 "confirmedCauses": diagnosis["confirmedCauses"],
-                "expectedBehavior": (
-                    deviation.get("expectedBehavior") if deviation else None
-                ),
-                "actualBehavior": (
-                    deviation.get("actualBehavior") if deviation else None
-                ),
+                "expectedBehavior": (deviation.get("expectedBehavior") if deviation else None),
+                "actualBehavior": (deviation.get("actualBehavior") if deviation else None),
                 "evidenceRefs": self._unique_evidence(all_evidence),
                 "alternativeHypotheses": diagnosis["alternativeHypotheses"],
             },
@@ -2557,14 +2373,10 @@ class WorkflowRunner:
         if stage in {"ANALYZE_EXECUTION", "CLASSIFY_FAILURE"}:
             context["validation"] = test_state["validation"]
             context["validationResult"] = prior_outputs.get("VALIDATE_TEST_CASE")
-            context["validationEvidence"] = prior_evidence.get(
-                "VALIDATE_TEST_CASE", []
-            )
+            context["validationEvidence"] = prior_evidence.get("VALIDATE_TEST_CASE", [])
         if stage == "CLASSIFY_FAILURE":
             context["executionAnalysis"] = prior_outputs.get("ANALYZE_EXECUTION")
-            context["priorEvidence"] = {
-                key: value for key, value in prior_evidence.items()
-            }
+            context["priorEvidence"] = dict(prior_evidence)
         return context
 
     def _call_stage(self, stage: str, context: Mapping[str, Any]) -> dict[str, Any]:
@@ -2616,10 +2428,7 @@ class WorkflowRunner:
         """Persist the committed publication as the analysis completion point."""
         if not publish_step["stepCommitted"]:
             raise WorkflowError("PUBLISH did not commit its result.")
-        if not any(
-            artifact.get("artifactId") == "artifact-analysis-result"
-            for artifact in state["artifacts"]
-        ):
+        if not any(artifact.get("artifactId") == "artifact-analysis-result" for artifact in state["artifacts"]):
             state["artifacts"].append(
                 self._artifact(
                     artifact_id="artifact-analysis-result",
@@ -2726,7 +2535,8 @@ class WorkflowRunner:
                 return report.rstrip() + "\n"
             except _CancellationRequested:
                 raise
-            except Exception as exc:
+            # REPORT failure is logged and the JSON result is kept
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 last_error = exc
                 if attempt + 1 < _REPORT_ATTEMPTS:
                     _LOGGER.warning(
@@ -2772,39 +2582,23 @@ class WorkflowRunner:
         if not matrix:
             return {"status": "NOT_PERFORMED", "coverage": None}
         mandatory = [row for row in matrix if row.get("mandatory") is True]
-        if any(
-            row.get("matchStatus") in {"MISMATCH", "PARTIAL_MATCH"}
-            for row in mandatory
-        ):
+        if any(row.get("matchStatus") in {"MISMATCH", "PARTIAL_MATCH"} for row in mandatory):
             status = "NOT_VALIDATED"
-        elif any(
-            row.get("matchStatus") == "NOT_VERIFIABLE"
-            for row in matrix
-        ) or any(row.get("mandatory") is None for row in matrix):
+        elif any(row.get("matchStatus") == "NOT_VERIFIABLE" for row in matrix) or any(
+            row.get("mandatory") is None for row in matrix
+        ):
             status = "INCONCLUSIVE"
         elif mandatory and all(
-            row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"}
-            for row in mandatory
-        ):
-            status = "VALIDATED"
-        elif not mandatory and all(
-            row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"}
-            for row in matrix
-        ):
+            row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in mandatory
+        ) or not mandatory and all(row.get("matchStatus") in {"MATCH", "NOT_APPLICABLE"} for row in matrix):
             status = "VALIDATED"
         else:
             status = "INCONCLUSIVE"
-        applicable = [
-            row for row in matrix if row.get("matchStatus") != "NOT_APPLICABLE"
-        ]
+        applicable = [row for row in matrix if row.get("matchStatus") != "NOT_APPLICABLE"]
         if not applicable:
             coverage = 1.0
         else:
-            verified_count = sum(
-                row.get("matchStatus")
-                in {"MATCH", "MISMATCH", "PARTIAL_MATCH"}
-                for row in applicable
-            )
+            verified_count = sum(row.get("matchStatus") in {"MATCH", "MISMATCH", "PARTIAL_MATCH"} for row in applicable)
             coverage = verified_count / len(applicable)
         return {"status": status, "coverage": coverage}
 
@@ -2886,6 +2680,8 @@ class WorkflowRunner:
         output = response.get("output")
         result = output.get("analysisResult") if isinstance(output, dict) else None
         _validate_schema(result, "analysis-result.schema.json", self._registry)
+        if not isinstance(result, dict):
+            raise WorkflowError("PUBLISH output.analysisResult must be an object.")
         if result.get("analysisId") != analysis_id:
             raise WorkflowError("PUBLISH returned a different analysisId.")
         if result.get("testRunExecutionId") != execution_id:
@@ -2895,9 +2691,7 @@ class WorkflowRunner:
         expected_ids = [test["testCaseId"] for test in tests]
         result_ids = [item["testCaseId"] for item in result["testResults"]]
         if result_ids != expected_ids:
-            raise WorkflowError(
-                "PUBLISH testResults must preserve the eligible queue order and IDs."
-            )
+            raise WorkflowError("PUBLISH testResults must preserve the eligible queue order and IDs.")
         self._raise_if_cancel_requested()
         with self.cancellation_lock:
             self._raise_if_cancel_requested()
@@ -3009,9 +2803,7 @@ class WorkflowRunner:
         _validate_schema(state, "analysis-context.schema.json", self._registry)
         store.write_json("analysis-context.json", state)
 
-    def _record_cancellation(
-        self, store: LocalAnalysisStore, state: dict[str, Any]
-    ) -> None:
+    def _record_cancellation(self, store: LocalAnalysisStore, state: dict[str, Any]) -> None:
         """Persist cancellation while keeping the first uncommitted step resumable."""
         next_step = self._next_uncommitted_step(state)
         state["status"] = "CANCELLED"
@@ -3019,35 +2811,20 @@ class WorkflowRunner:
         state["orchestration"]["planStatus"] = "CANCELLED"
         state["resume"] = {
             "allowed": next_step is not None,
-            "reason": (
-                "The analysis was cancelled before this step was committed."
-                if next_step is not None
-                else None
-            ),
-            "resumeFromTestCaseId": (
-                next_step.get("testCaseId") if next_step is not None else None
-            ),
-            "resumeFromStepId": (
-                next_step.get("stepId") if next_step is not None else None
-            ),
+            "reason": ("The analysis was cancelled before this step was committed." if next_step is not None else None),
+            "resumeFromTestCaseId": (next_step.get("testCaseId") if next_step is not None else None),
+            "resumeFromStepId": (next_step.get("stepId") if next_step is not None else None),
             "lastResumeAt": state.get("resume", {}).get("lastResumeAt"),
             "invalidatedSteps": [],
         }
         active_test_id = next_step.get("testCaseId") if next_step is not None else None
         state["checkpoint"]["activeTestCaseId"] = active_test_id
-        state["checkpoint"]["activeStepId"] = (
-            next_step.get("stepId") if next_step is not None else None
-        )
+        state["checkpoint"]["activeStepId"] = next_step.get("stepId") if next_step is not None else None
         state["progress"]["currentTestId"] = active_test_id
-        state["progress"]["currentStepId"] = (
-            next_step.get("stepId") if next_step is not None else None
-        )
+        state["progress"]["currentStepId"] = next_step.get("stepId") if next_step is not None else None
         if active_test_id is not None:
-            active_test = next(
-                test
-                for test in state["tests"]
-                if test["testCaseId"] == active_test_id
-            )
+            assert next_step is not None
+            active_test = next(test for test in state["tests"] if test["testCaseId"] == active_test_id)
             active_test["analysisStatus"] = "IN_PROGRESS"
             active_test["workflow"]["planStatus"] = "ACTIVE"
             active_test["progress"]["currentStepId"] = next_step["stepId"]
@@ -3070,11 +2847,7 @@ class WorkflowRunner:
         state["orchestration"]["planStatus"] = "FAILED"
         active_test_id = state.get("progress", {}).get("currentTestId")
         active_test = next(
-            (
-                item
-                for item in state.get("tests", [])
-                if item.get("testCaseId") == active_test_id
-            ),
+            (item for item in state.get("tests", []) if item.get("testCaseId") == active_test_id),
             None,
         )
         current_step_id = state.get("progress", {}).get("currentStepId")
@@ -3095,11 +2868,7 @@ class WorkflowRunner:
                     }
                     break
         root_active_step = next(
-            (
-                step
-                for step in state["orchestration"]["steps"]
-                if step["stepId"] == current_step_id
-            ),
+            (step for step in state["orchestration"]["steps"] if step["stepId"] == current_step_id),
             state["orchestration"]["steps"][1],
         )
         root_active_step["stepStatus"] = "FAILED"
@@ -3111,17 +2880,9 @@ class WorkflowRunner:
         next_step = self._next_uncommitted_step(state)
         state["resume"] = {
             "allowed": next_step is not None,
-            "reason": (
-                "The workflow stopped before this step was committed."
-                if next_step is not None
-                else None
-            ),
-            "resumeFromTestCaseId": (
-                next_step.get("testCaseId") if next_step is not None else None
-            ),
-            "resumeFromStepId": (
-                next_step.get("stepId") if next_step is not None else None
-            ),
+            "reason": ("The workflow stopped before this step was committed." if next_step is not None else None),
+            "resumeFromTestCaseId": (next_step.get("testCaseId") if next_step is not None else None),
+            "resumeFromStepId": (next_step.get("stepId") if next_step is not None else None),
             "lastResumeAt": state.get("resume", {}).get("lastResumeAt"),
             "invalidatedSteps": [],
         }
@@ -3133,6 +2894,7 @@ class WorkflowRunner:
             }
         try:
             self._write_state(store, state)
-        except Exception:
+        # the original failure is more important than the state write
+        except Exception:  # noqa: BLE001,S110  # pylint: disable=broad-exception-caught
             # Preserve the original exception if a secondary state write fails.
             pass

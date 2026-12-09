@@ -14,7 +14,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, ValidationError
-
 from src.config.config import Config
 from src.sources.adapters import S3SourceAdapter, SourceAdapterRegistry
 from src.storage.local_store import LocalAnalysisStore
@@ -36,17 +35,13 @@ class SummarySourceIngestor:
         analysis_root: str | Path | None = None,
         s3_adapter: S3SourceAdapter | None = None,
     ) -> None:
-        self.adapters = adapters if adapters is not None else self._default_adapters(
-            s3_adapter=s3_adapter
-        )
+        self.adapters = adapters if adapters is not None else self._default_adapters(s3_adapter=s3_adapter)
         if analysis_root is None:
             analysis_root = _PROJECT_ROOT / "analysis"
         self.analysis_root = Path(analysis_root).expanduser().resolve()
 
     @staticmethod
-    def _default_adapters(
-        *, s3_adapter: S3SourceAdapter | None = None
-    ) -> SourceAdapterRegistry:
+    def _default_adapters(*, s3_adapter: S3SourceAdapter | None = None) -> SourceAdapterRegistry:
         config_path = _PROJECT_ROOT / "config" / "config.yaml"
         timeout_seconds = 60.0
         s3_values: dict[str, Any] = {}
@@ -55,9 +50,7 @@ class SummarySourceIngestor:
             download = config.get("download", {})
             s3_values = config.section("s3")
             configured_timeout = (
-                download.get("timeout_seconds", timeout_seconds)
-                if isinstance(download, dict)
-                else timeout_seconds
+                download.get("timeout_seconds", timeout_seconds) if isinstance(download, dict) else timeout_seconds
             )
             if (
                 not isinstance(configured_timeout, bool)
@@ -96,9 +89,7 @@ class SummarySourceIngestor:
         """
         # Generate once at the workflow entry point. Callers resuming or
         # continuing the same workflow pass the already-issued UUID explicitly.
-        selected_analysis_id = (
-            analysis_id if analysis_id is not None else generate_analysis_id()
-        )
+        selected_analysis_id = analysis_id if analysis_id is not None else generate_analysis_id()
         self._validate_analysis_id(selected_analysis_id)
 
         staging_directory: Path | None = None
@@ -106,9 +97,7 @@ class SummarySourceIngestor:
             retrieved = self.adapters.fetch(summary_source)
             self._validate_summary_json(retrieved.content)
             if retrieved.file_name.casefold() == "manifest.json":
-                raise SummaryIngestionError(
-                    "The source file name 'manifest.json' is reserved for the input manifest."
-                )
+                raise SummaryIngestionError("The source file name 'manifest.json' is reserved for the input manifest.")
             source_hash = f"sha256:{hashlib.sha256(retrieved.content).hexdigest()}"
             snapshot_name = retrieved.file_name
             if urlsplit(retrieved.source_locator).scheme.casefold() in {"http", "https"}:
@@ -133,14 +122,10 @@ class SummarySourceIngestor:
             date_directory = self.analysis_root / analysis_date
             analysis_directory = date_directory / selected_analysis_id
             if legacy_directory.exists() or analysis_directory.exists():
-                raise SummaryIngestionError(
-                    f"Analysis directory already exists: '{analysis_directory}'."
-                )
+                raise SummaryIngestionError(f"Analysis directory already exists: '{analysis_directory}'.")
             self.analysis_root.mkdir(parents=True, exist_ok=True)
             date_directory.mkdir(parents=True, exist_ok=True)
-            if date_directory.is_symlink() or not date_directory.resolve().is_relative_to(
-                self.analysis_root
-            ):
+            if date_directory.is_symlink() or not date_directory.resolve().is_relative_to(self.analysis_root):
                 raise SummaryIngestionError(
                     "Analysis date directory must be a real directory inside the analysis root."
                 )
@@ -154,13 +139,8 @@ class SummarySourceIngestor:
 
             store.write_bytes(snapshot_ref, retrieved.content)
             manifest_ref = store.write_json("inputs/manifest.json", manifest)
-            if (
-                legacy_directory.exists()
-                or analysis_directory.exists()
-            ):
-                raise SummaryIngestionError(
-                    f"Analysis directory already exists: '{analysis_directory}'."
-                )
+            if legacy_directory.exists() or analysis_directory.exists():
+                raise SummaryIngestionError(f"Analysis directory already exists: '{analysis_directory}'.")
             os.replace(staging_directory, analysis_directory)
             staging_directory = None
         except Exception as exc:
@@ -183,28 +163,17 @@ class SummarySourceIngestor:
     @staticmethod
     def _validate_analysis_id(analysis_id: str) -> None:
         if not isinstance(analysis_id, str):
-            raise SummaryIngestionError(
-                "analysis_id must be a canonical UUID string."
-            )
+            raise SummaryIngestionError("analysis_id must be a canonical UUID string.")
         try:
             parsed_id = uuid.UUID(analysis_id)
         except (ValueError, AttributeError) as exc:
-            raise SummaryIngestionError(
-                "analysis_id must be a canonical UUID string."
-            ) from exc
+            raise SummaryIngestionError("analysis_id must be a canonical UUID string.") from exc
         if str(parsed_id) != analysis_id:
-            raise SummaryIngestionError(
-                "analysis_id must be a canonical lowercase UUID string."
-            )
+            raise SummaryIngestionError("analysis_id must be a canonical lowercase UUID string.")
 
     @staticmethod
     def _validate_manifest(manifest: dict[str, Any]) -> None:
-        schema_path = (
-            Path(__file__).resolve().parents[2]
-            / "docs"
-            / "schemas"
-            / "input-manifest.schema.json"
-        )
+        schema_path = Path(__file__).resolve().parents[2] / "docs" / "schemas" / "input-manifest.schema.json"
         try:
             schema = json.loads(schema_path.read_text(encoding="utf-8"))
             Draft202012Validator(schema).validate(manifest)
@@ -216,9 +185,7 @@ class SummarySourceIngestor:
         try:
             parsed = json.loads(content)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise SummaryIngestionError(
-                f"Summary report is not valid JSON: {exc}"
-            ) from exc
+            raise SummaryIngestionError(f"Summary report is not valid JSON: {exc}") from exc
         if not isinstance(parsed, dict):
             raise SummaryIngestionError("Summary report JSON root must be an object.")
 
@@ -233,7 +200,5 @@ def generate_analysis_id(timestamp: datetime | None = None) -> str:
     captured_at = timestamp if timestamp is not None else datetime.now(timezone.utc)
     if captured_at.tzinfo is None:
         captured_at = captured_at.replace(tzinfo=timezone.utc)
-    timestamp_string = captured_at.astimezone(timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%S.%fZ"
-    )
+    timestamp_string = captured_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     return str(uuid.uuid5(uuid.NAMESPACE_URL, timestamp_string))

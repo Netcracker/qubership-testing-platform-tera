@@ -9,9 +9,10 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from src.core.workflow_events import (
     WorkflowEvent,
@@ -49,9 +50,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         session_id: str | None = None,
     ) -> None:
         self._analysis_root = Path(analysis_root).expanduser().resolve()
-        self._state_path = (
-            Path(state_path).expanduser() if state_path else _default_state_path()
-        )
+        self._state_path = Path(state_path).expanduser() if state_path else _default_state_path()
         self._session_id = _resolve_session_id(session_id)
         self._analysis_id: str | None = None
         self._analysis_directory: Path | None = None
@@ -62,9 +61,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         """Record an event without allowing bridge failures to affect TERA."""
         if event.analysis_id is not None:
             if self._analysis_id is not None and event.analysis_id != self._analysis_id:
-                _LOGGER.warning(
-                    "Progress bridge ignored an event for a different analysis."
-                )
+                _LOGGER.warning("Progress bridge ignored an event for a different analysis.")
                 return
             self._analysis_id = event.analysis_id
             if event.analysis_directory is not None:
@@ -86,14 +83,16 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         for pending_event in events:
             try:
                 self._append_event(pending_event)
-            except Exception as exc:
+            # the JSONL sink must not break the workflow
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 _LOGGER.warning(
                     "Cannot append workflow event to JSONL (%s); workflow continues.",
                     type(exc).__name__,
                 )
             try:
                 self._project_event(pending_event)
-            except Exception as exc:
+            # the Progress Tool must not break the workflow
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 _LOGGER.warning(
                     "Cannot update Progress Tool state (%s); workflow continues.",
                     type(exc).__name__,
@@ -133,16 +132,12 @@ class ProgressBridgeReporter(WorkflowEventReporter):
             "nextStep": event.next_step,
             "error": event.error,
         }
-        line = (
-            json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-        ).encode("utf-8")
+        line = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         with event_path.open("ab") as event_file:
             event_file.write(line)
             event_file.flush()
 
-    def _validated_analysis_directory(
-        self, analysis_id: str, directory: str
-    ) -> Path:
+    def _validated_analysis_directory(self, analysis_id: str, directory: str) -> Path:
         """Accept only the given analysis directory below the configured root."""
         candidate = Path(directory).expanduser()
         if candidate.name != analysis_id:
@@ -164,10 +159,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         root_status = "running"
         if event.event_type is WorkflowEventType.ANALYSIS_WAITING_FOR_DATA:
             root_status = "waiting"
-        elif (
-            event.event_type is WorkflowEventType.PHASE_FAILED
-            and event.phase != "REPORT"
-        ):
+        elif event.event_type is WorkflowEventType.PHASE_FAILED and event.phase != "REPORT":
             root_status = "error"
         elif event.event_type is WorkflowEventType.ANALYSIS_COMPLETED:
             root_status = "done"
@@ -221,25 +213,12 @@ class ProgressBridgeReporter(WorkflowEventReporter):
                 {
                     "id": test_id,
                     "status": test_status,
-                    "title": self._test_titles.get(
-                        event.test_case_id, f"Тест {event.test_case_id}"
-                    ),
+                    "title": self._test_titles.get(event.test_case_id, f"Тест {event.test_case_id}"),
                     "detail": event.message,
                     "parentId": process_id,
                 }
             )
-            if event.event_type is WorkflowEventType.TEST_STARTED:
-                updates.append(
-                    {
-                        "id": process_id,
-                        "status": "running",
-                        "title": _PHASE_TITLES["PROCESS_TESTS"],
-                        "detail": event.message,
-                        "progress": _queue_progress(event),
-                        "parentId": root_id,
-                    }
-                )
-            elif event.event_type is WorkflowEventType.TEST_COMPLETED:
+            if event.event_type in {WorkflowEventType.TEST_STARTED, WorkflowEventType.TEST_COMPLETED}:
                 updates.append(
                     {
                         "id": process_id,
@@ -257,9 +236,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
                 "PUBLISH",
                 "REPORT",
             }:
-                phase_id = _test_phase_entry_id(
-                    analysis_id, event.test_case_id, event.phase
-                )
+                phase_id = _test_phase_entry_id(analysis_id, event.test_case_id, event.phase)
                 phase_update = {
                     "id": phase_id,
                     "status": _status_for_event(event),
@@ -340,9 +317,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
                     "id": entry_id,
                     "status": status,
                     "title": update["title"],
-                    "detail": update.get("detail", None)
-                    if "detail" in update
-                    else previous.get("detail"),
+                    "detail": update.get("detail", None) if "detail" in update else previous.get("detail"),
                     "progress": update.get("progress")
                     if "progress" in update
                     else (None if restarting else previous.get("progress")),
@@ -393,9 +368,7 @@ def _default_state_path() -> Path:
 
 
 def _resolve_session_id(session_id: str | None) -> str | None:
-    selected = session_id or os.environ.get("PROGRESS_SESSION_ID") or os.environ.get(
-        "OPENCODE_SESSION_ID"
-    )
+    selected = session_id or os.environ.get("PROGRESS_SESSION_ID") or os.environ.get("OPENCODE_SESSION_ID")
     return selected.strip() if isinstance(selected, str) and selected.strip() else None
 
 
@@ -484,7 +457,7 @@ def _acquire_lock(lock_path: Path) -> int:
     while True:
         try:
             return os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
+        except FileExistsError as exc:
             try:
                 if time.time() - lock_path.stat().st_mtime > _LOCK_STALE_SECONDS:
                     lock_path.unlink(missing_ok=True)
@@ -492,7 +465,7 @@ def _acquire_lock(lock_path: Path) -> int:
             except FileNotFoundError:
                 continue
             if time.monotonic() >= deadline:
-                raise TimeoutError("Timed out waiting for the Progress Tool state lock.")
+                raise TimeoutError("Timed out waiting for the Progress Tool state lock.") from exc
             time.sleep(0.01)
 
 

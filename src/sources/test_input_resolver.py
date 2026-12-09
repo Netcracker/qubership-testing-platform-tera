@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+from collections.abc import Callable, Mapping
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -15,8 +16,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from src.config.config import Config
 from src.sources.adapters import (
     LocalSourceAdapter,
-    S3SourceAdapter,
     S3ObjectNotFoundError,
+    S3SourceAdapter,
     SourceAdapterError,
     _locator_scheme,
 )
@@ -69,11 +70,11 @@ class _NoRedirectHandler(HTTPRedirectHandler):
         newurl: str,
     ) -> None:
         del req, fp, code, msg, headers, newurl
-        return None
 
 
 def _as_input_file(source_locator: str, content: bytes) -> InputFile:
-    from src.core.workflow import InputFile
+    # Lazy import: src.core.workflow imports this module at module scope.
+    from src.core.workflow import InputFile  # pylint: disable=import-outside-toplevel
 
     return InputFile(source_locator=source_locator, content=content)
 
@@ -105,10 +106,7 @@ class AllureGitLabTestInputResolver:
         self,
         config: Config,
         *,
-        http_get: Callable[
-            [str, Mapping[str, str] | None, float], tuple[bytes, Mapping[str, str]]
-        ]
-        | None = None,
+        http_get: Callable[[str, Mapping[str, str] | None, float], tuple[bytes, Mapping[str, str]]] | None = None,
         s3_adapter: S3SourceAdapter | None = None,
     ) -> None:
         self.config = config
@@ -116,11 +114,7 @@ class AllureGitLabTestInputResolver:
         if not isinstance(download, dict):
             raise ValueError("The 'download' configuration must be a mapping.")
         timeout = download.get("timeout_seconds", 60)
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or timeout <= 0
-        ):
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
             raise ValueError("download.timeout_seconds must be greater than zero.")
         self.timeout_seconds = float(timeout)
         self.http_get = http_get or self._http_get
@@ -137,20 +131,22 @@ class AllureGitLabTestInputResolver:
         self.test_design_paths = self._configured_paths(config, "test_design_path")
         config_directory = config.path.resolve().parent
         self.project_root = (
-            config_directory.parent
-            if config_directory.name.casefold() == "config"
-            else config_directory
+            config_directory.parent if config_directory.name.casefold() == "config" else config_directory
         )
         self.local_adapter = LocalSourceAdapter()
         s3_config = config.section("s3")
         verify_ssl = s3_config.get("verify_ssl", True)
-        self.s3_adapter = s3_adapter if s3_adapter is not None else S3SourceAdapter(
-            bucket=s3_config.get("bucket"),
-            endpoint_url=s3_config.get("endpoint_url"),
-            region_name=s3_config.get("region"),
-            access_key=s3_config.get("access_key"),
-            secret_key=s3_config.get("secret_key"),
-            verify=verify_ssl if isinstance(verify_ssl, (bool, str)) else True,
+        self.s3_adapter = (
+            s3_adapter
+            if s3_adapter is not None
+            else S3SourceAdapter(
+                bucket=s3_config.get("bucket"),
+                endpoint_url=s3_config.get("endpoint_url"),
+                region_name=s3_config.get("region"),
+                access_key=s3_config.get("access_key"),
+                secret_key=s3_config.get("secret_key"),
+                verify=verify_ssl if isinstance(verify_ssl, (bool, str)) else True,
+            )
         )
         self._repository_tree_cache: dict[str, list[dict[str, Any]]] = {}
 
@@ -190,9 +186,7 @@ class AllureGitLabTestInputResolver:
         self._repository_tree_cache.clear()
         test_name = test.get("test_name")
         if not isinstance(test_name, str) or not test_name.strip():
-            raise TestInputResolutionError(
-                "Summary test entry has no non-empty test_name for Allure matching."
-            )
+            raise TestInputResolutionError("Summary test entry has no non-empty test_name for Allure matching.")
 
         summary_locator, summary_scheme = self._summary_context(summary)
         if summary_scheme in {"", "file"}:
@@ -216,9 +210,7 @@ class AllureGitLabTestInputResolver:
             return self._find_explicit_gitlab_artifact(explicit)
         return self._find_test_case(test_run.content) if test_run is not None else None
 
-    def resolve_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         """Resolve direct TestCase imports for the TestCase preparation step."""
         if test_case is None:
             return []
@@ -235,35 +227,25 @@ class AllureGitLabTestInputResolver:
         """Resolve only the TestDescription, using the previously found TestCase."""
         summary_locator, summary_scheme = self._summary_context(summary)
         if summary_scheme in {"", "file"}:
-            return self._find_local_test_description(
-                test, summary_locator, test_case
-            )
+            return self._find_local_test_description(test, summary_locator, test_case)
         return self._find_test_description(test, test_case)
 
     @staticmethod
     def _summary_context(summary: Mapping[str, Any]) -> tuple[str, str]:
         summary_locator = summary.get("_tera_summary_source")
         if not isinstance(summary_locator, str) or not summary_locator.strip():
-            raise TestInputResolutionError(
-                "The summary source URL is unavailable for test input lookup."
-            )
+            raise TestInputResolutionError("The summary source URL is unavailable for test input lookup.")
         summary_scheme = _locator_scheme(summary_locator) or ""
         if summary_scheme not in {"", "file", "http", "https", "s3"}:
-            raise TestInputResolutionError(
-                f"Unsupported summary source scheme '{summary_scheme}'."
-            )
+            raise TestInputResolutionError(f"Unsupported summary source scheme '{summary_scheme}'.")
         return summary_locator, summary_scheme
 
-    def _find_local_test_run(
-        self, test_name: str, summary_locator: str, test: Mapping[str, Any]
-    ) -> InputFile | None:
+    def _find_local_test_run(self, test_name: str, summary_locator: str, test: Mapping[str, Any]) -> InputFile | None:
         explicit = self._artifact_path(test.get("testRunReport"))
         if explicit is not None:
             explicit_scheme = _locator_scheme(explicit)
             if explicit_scheme not in {None, "file"}:
-                raise TestInputResolutionError(
-                    "An explicit TestRun locator for a local summary must be a local path."
-                )
+                raise TestInputResolutionError("An explicit TestRun locator for a local summary must be a local path.")
             explicit_path = self._local_candidate(explicit, summary_locator, [])
             if explicit_path is None:
                 return None
@@ -288,22 +270,16 @@ class AllureGitLabTestInputResolver:
         if not allure_directory.is_dir():
             return None
         candidates = sorted(
-            path
-            for path in allure_directory.glob("*-result.json")
-            if path.is_file() and not path.is_symlink()
+            path for path in allure_directory.glob("*-result.json") if path.is_file() and not path.is_symlink()
         )
         for path in candidates:
             content = self._read_local_file(path)
             try:
                 report = json.loads(content)
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise TestInputResolutionError(
-                    f"Local Allure result '{path}' is not valid JSON: {exc}"
-                ) from exc
+                raise TestInputResolutionError(f"Local Allure result '{path}' is not valid JSON: {exc}") from exc
             if not isinstance(report, dict):
-                raise TestInputResolutionError(
-                    f"Local Allure result '{path}' must contain a JSON object."
-                )
+                raise TestInputResolutionError(f"Local Allure result '{path}' must contain a JSON object.")
             if report.get("name") == test_name:
                 return _as_input_file(str(path.resolve()), content)
         return None
@@ -318,14 +294,10 @@ class AllureGitLabTestInputResolver:
         if explicit is not None:
             if _locator_scheme(explicit) not in {None, "file"}:
                 return None
-            explicit_path = self._local_candidate(
-                explicit, summary_locator, self.test_case_paths
-            )
+            explicit_path = self._local_candidate(explicit, summary_locator, self.test_case_paths)
             if explicit_path is None:
                 return None
-            return _as_input_file(
-                str(explicit_path.resolve()), self._read_local_file(explicit_path)
-            )
+            return _as_input_file(str(explicit_path.resolve()), self._read_local_file(explicit_path))
         if test_run is None:
             return None
         test_run_data = self._parse_test_run(test_run.content)
@@ -344,11 +316,7 @@ class AllureGitLabTestInputResolver:
             return None
         path_matches = []
         if len(local_suite_path.parts) > 1:
-            path_matches = [
-                root / local_suite_path
-                for root in roots
-                if (root / local_suite_path).is_file()
-            ]
+            path_matches = [root / local_suite_path for root in roots if (root / local_suite_path).is_file()]
         matches = path_matches
         if not matches and len(local_suite_path.parts) == 1:
             matches = self._local_named_matches(roots, local_suite_path.name)
@@ -363,9 +331,7 @@ class AllureGitLabTestInputResolver:
         path = matches[0]
         return _as_input_file(str(path.resolve()), self._read_local_file(path))
 
-    def _find_local_test_case_dependencies(
-        self, test_case: InputFile | None
-    ) -> list[InputFile]:
+    def _find_local_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         if test_case is None:
             return []
         repository_path = test_case.source_locator
@@ -375,9 +341,7 @@ class AllureGitLabTestInputResolver:
                 continue
             candidate = self._resolve_local_import(specifier, repository_path)
             if candidate is not None and candidate.is_file() and not candidate.is_symlink():
-                resolved.append(
-                    _as_input_file(str(candidate.resolve()), self._read_local_file(candidate))
-                )
+                resolved.append(_as_input_file(str(candidate.resolve()), self._read_local_file(candidate)))
         return resolved
 
     def _find_local_test_description(
@@ -390,14 +354,10 @@ class AllureGitLabTestInputResolver:
         if explicit:
             if _locator_scheme(explicit) not in {None, "file"}:
                 return None
-            candidate = self._local_candidate(
-                explicit, summary_locator, self.test_design_paths
-            )
+            candidate = self._local_candidate(explicit, summary_locator, self.test_design_paths)
             if candidate is None:
                 return None
-            return _as_input_file(
-                str(candidate.resolve()), self._read_local_file(candidate)
-            )
+            return _as_input_file(str(candidate.resolve()), self._read_local_file(candidate))
         if test_case is None:
             return None
 
@@ -423,7 +383,7 @@ class AllureGitLabTestInputResolver:
                 and test_case_name.casefold() in candidate.name.casefold()
                 and "test-description" in candidate.name.casefold()
             },
-            key=lambda path: str(path),
+            key=str,
         )
         if not matches:
             return None
@@ -448,9 +408,7 @@ class AllureGitLabTestInputResolver:
         if test_case is None:
             return None
         if not self.git_token:
-            raise TestInputResolutionError(
-                "Set GITLAB_TOKEN to search the private GitLab project."
-            )
+            raise TestInputResolutionError("Set GITLAB_TOKEN to search the private GitLab project.")
 
         test_case_name = self._test_case_stem(test_case)
         if not test_case_name:
@@ -465,16 +423,14 @@ class AllureGitLabTestInputResolver:
                     entry.get("type") == "blob"
                     and isinstance(repository_path, str)
                     and repository_path.startswith(root_path + "/")
-                    and test_case_name.casefold()
-                    in PurePosixPath(repository_path).name.casefold()
-                    and "test-description"
-                    in PurePosixPath(repository_path).name.casefold()
+                    and test_case_name.casefold() in PurePosixPath(repository_path).name.casefold()
+                    and "test-description" in PurePosixPath(repository_path).name.casefold()
                 ):
                     matches.add(repository_path)
 
         if not matches:
             return None
-        selected_path = sorted(matches)[0]
+        selected_path = min(matches)
         try:
             content = self._download_repository_file(selected_path)
         except _GitLabPathNotFound as exc:
@@ -483,17 +439,13 @@ class AllureGitLabTestInputResolver:
             ) from exc
         return _as_input_file(self._repository_web_locator(selected_path), content)
 
-    def _find_s3_test_run(
-        self, test_name: str, summary_locator: str, test: Mapping[str, Any]
-    ) -> InputFile | None:
+    def _find_s3_test_run(self, test_name: str, summary_locator: str, test: Mapping[str, Any]) -> InputFile | None:
         explicit = self._artifact_path(test.get("testRunReport"))
         if explicit is not None and _locator_scheme(explicit) == "s3":
             bucket, key = self.s3_adapter._parse_locator(explicit)
             summary_bucket, _ = self.s3_adapter._parse_locator(summary_locator)
             if bucket != summary_bucket:
-                raise TestInputResolutionError(
-                    "S3 TestRun report must be in the summary bucket."
-                )
+                raise TestInputResolutionError("S3 TestRun report must be in the summary bucket.")
             try:
                 content = self.s3_adapter.get_object(bucket, key)
             except S3ObjectNotFoundError:
@@ -501,11 +453,7 @@ class AllureGitLabTestInputResolver:
             except SourceAdapterError as exc:
                 raise TestInputResolutionError(str(exc)) from exc
             report = self._parse_test_run(content)
-            return (
-                _as_input_file(explicit, content)
-                if report.get("name") == test_name
-                else None
-            )
+            return _as_input_file(explicit, content) if report.get("name") == test_name else None
         bucket, summary_key = self.s3_adapter._parse_locator(summary_locator)
         if explicit is not None:
             if _locator_scheme(explicit) == "s3":
@@ -516,13 +464,9 @@ class AllureGitLabTestInputResolver:
                 raise TestInputResolutionError(
                     "An explicit TestRun locator for an S3 summary must be a relative key or an S3 URI."
                 )
-            explicit_key = posixpath.normpath(
-                posixpath.join(posixpath.dirname(summary_key), explicit)
-            )
+            explicit_key = posixpath.normpath(posixpath.join(posixpath.dirname(summary_key), explicit))
             if explicit_key.startswith("../") or explicit_key == "..":
-                raise TestInputResolutionError(
-                    "S3 TestRun locator must stay within the summary bucket."
-                )
+                raise TestInputResolutionError("S3 TestRun locator must stay within the summary bucket.")
             try:
                 content = self.s3_adapter.get_object(bucket, explicit_key)
             except S3ObjectNotFoundError:
@@ -530,11 +474,7 @@ class AllureGitLabTestInputResolver:
             except SourceAdapterError as exc:
                 raise TestInputResolutionError(str(exc)) from exc
             report = self._parse_test_run(content)
-            return (
-                _as_input_file(f"s3://{bucket}/{explicit_key}", content)
-                if report.get("name") == test_name
-                else None
-            )
+            return _as_input_file(f"s3://{bucket}/{explicit_key}", content) if report.get("name") == test_name else None
         summary_parent = PurePosixPath(summary_key).parent
         run_root = (
             summary_parent.parent
@@ -543,11 +483,7 @@ class AllureGitLabTestInputResolver:
         )
         prefix = f"{run_root.as_posix().rstrip('/')}/allure-results/"
         try:
-            keys = [
-                key
-                for key in self.s3_adapter.list_objects(bucket, prefix)
-                if key.endswith("-result.json")
-            ]
+            keys = [key for key in self.s3_adapter.list_objects(bucket, prefix) if key.endswith("-result.json")]
         except SourceAdapterError as exc:
             raise TestInputResolutionError(str(exc)) from exc
         keys = [key for key in keys if key.startswith(prefix)]
@@ -584,11 +520,7 @@ class AllureGitLabTestInputResolver:
         if not isinstance(labels, list):
             return None
         value = next(
-            (
-                label.get("value")
-                for label in labels
-                if isinstance(label, dict) and label.get("name") == "suite"
-            ),
+            (label.get("value") for label in labels if isinstance(label, dict) and label.get("name") == "suite"),
             None,
         )
         return value.strip() if isinstance(value, str) and value.strip() else None
@@ -620,20 +552,12 @@ class AllureGitLabTestInputResolver:
             if marker in path:
                 return path.partition(marker)[2]
         normalized = path.replace("\\", "/").lstrip("/")
-        roots = [
-            root.replace("\\", "/").strip("/")
-            for root in [*self.test_case_paths, *self.test_design_paths]
-        ]
-        if any(
-            normalized == root or normalized.startswith(root + "/")
-            for root in roots
-        ):
+        roots = [root.replace("\\", "/").strip("/") for root in [*self.test_case_paths, *self.test_design_paths]]
+        if any(normalized == root or normalized.startswith(root + "/") for root in roots):
             return normalized
         return None
 
-    def _local_search_roots(
-        self, summary_locator: str, configured: list[str]
-    ) -> list[Path]:
+    def _local_search_roots(self, summary_locator: str, configured: list[str]) -> list[Path]:
         summary_path = self.local_adapter._path_from_locator(summary_locator)
         try:
             if not summary_path.is_file():
@@ -661,11 +585,7 @@ class AllureGitLabTestInputResolver:
         matches: set[Path] = set()
         for root in roots:
             for candidate in root.rglob("*"):
-                if (
-                    candidate.is_file()
-                    and not candidate.is_symlink()
-                    and candidate.name in accepted
-                ):
+                if candidate.is_file() and not candidate.is_symlink() and candidate.name in accepted:
                     matches.add(candidate.resolve())
         return sorted(matches, key=lambda path: str(path).casefold())
 
@@ -763,11 +683,7 @@ class AllureGitLabTestInputResolver:
                 raise TestInputResolutionError(
                     "An explicit TestRun locator for an HTTP(S) summary must be HTTP(S) or a relative URL."
                 )
-            explicit_url = (
-                explicit
-                if _locator_scheme(explicit)
-                else urljoin(summary_locator, explicit)
-            )
+            explicit_url = explicit if _locator_scheme(explicit) else urljoin(summary_locator, explicit)
             explicit_parsed = urlsplit(explicit_url)
             if (explicit_parsed.scheme, explicit_parsed.netloc) != (
                 parsed.scheme,
@@ -777,13 +693,12 @@ class AllureGitLabTestInputResolver:
                     "An explicit TestRun locator for an HTTP(S) summary must use the same origin."
                 )
             try:
-                content, _ = self.http_get(
-                    explicit_url, None, self.timeout_seconds
-                )
+                content, _ = self.http_get(explicit_url, None, self.timeout_seconds)
                 report = self._parse_test_run(content)
             except _HttpPathNotFound:
                 return None
-            except TestInputResolutionError:
+            # keep the typed resolution error unwrapped
+            except TestInputResolutionError:  # pylint: disable=try-except-raise
                 raise
             if report.get("name") == test_name:
                 return _as_input_file(explicit_url, content)
@@ -795,16 +710,12 @@ class AllureGitLabTestInputResolver:
             fragment="",
         ).geturl()
 
-        listing_content, _ = self.http_get(
-            listing_locator, None, self.timeout_seconds
-        )
+        listing_content, _ = self.http_get(listing_locator, None, self.timeout_seconds)
         parser = _LinkParser()
         try:
             parser.feed(listing_content.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
-            raise TestInputResolutionError(
-                f"Cannot parse Allure directory listing '{listing_locator}': {exc}"
-            ) from exc
+            raise TestInputResolutionError(f"Cannot parse Allure directory listing '{listing_locator}': {exc}") from exc
 
         candidates = self._allure_candidates(listing_locator, parser.hrefs)
         for locator in candidates:
@@ -812,13 +723,9 @@ class AllureGitLabTestInputResolver:
             try:
                 report = json.loads(content)
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise TestInputResolutionError(
-                    f"Allure result '{locator}' is not valid JSON: {exc}"
-                ) from exc
+                raise TestInputResolutionError(f"Allure result '{locator}' is not valid JSON: {exc}") from exc
             if not isinstance(report, dict):
-                raise TestInputResolutionError(
-                    f"Allure result '{locator}' JSON root must be an object."
-                )
+                raise TestInputResolutionError(f"Allure result '{locator}' JSON root must be an object.")
             if report.get("name") == test_name:
                 return _as_input_file(locator, content)
         return None
@@ -847,18 +754,12 @@ class AllureGitLabTestInputResolver:
         try:
             test_run = json.loads(test_run_content)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise TestInputResolutionError(
-                f"TestRun report is not valid JSON: {exc}"
-            ) from exc
+            raise TestInputResolutionError(f"TestRun report is not valid JSON: {exc}") from exc
         labels = test_run.get("labels") if isinstance(test_run, dict) else None
         if not isinstance(labels, list):
             raise TestInputResolutionError("TestRun report has no labels array.")
         suite_name = next(
-            (
-                label.get("value")
-                for label in labels
-                if isinstance(label, dict) and label.get("name") == "suite"
-            ),
+            (label.get("value") for label in labels if isinstance(label, dict) and label.get("name") == "suite"),
             None,
         )
         if not isinstance(suite_name, str) or not suite_name.strip():
@@ -866,9 +767,7 @@ class AllureGitLabTestInputResolver:
         file_name = PurePosixPath(suite_name.replace("\\", "/")).name
 
         if not self.git_token:
-            raise TestInputResolutionError(
-                "Set GITLAB_TOKEN to search the private GitLab project."
-            )
+            raise TestInputResolutionError("Set GITLAB_TOKEN to search the private GitLab project.")
 
         matches: list[str] = []
         for configured_path in self.test_case_paths:
@@ -887,8 +786,7 @@ class AllureGitLabTestInputResolver:
             return None
         if len(matches) > 1:
             raise TestInputResolutionError(
-                f"Multiple GitLab TestCase files named '{file_name}' were found: "
-                + ", ".join(matches[:10])
+                f"Multiple GitLab TestCase files named '{file_name}' were found: " + ", ".join(matches[:10])
             )
         path = matches[0]
         try:
@@ -897,10 +795,7 @@ class AllureGitLabTestInputResolver:
             raise TestInputResolutionError(
                 f"GitLab TestCase '{path}' disappeared before it could be downloaded."
             ) from exc
-        web_locator = (
-            f"{self.git_url}/{self.project_id}/-/blob/"
-            f"{quote(self.branch, safe='')}/{quote(path, safe='/')}"
-        )
+        web_locator = f"{self.git_url}/{self.project_id}/-/blob/{quote(self.branch, safe='')}/{quote(path, safe='/')}"
         return _as_input_file(web_locator, content)
 
     def _find_explicit_gitlab_artifact(self, locator: str) -> InputFile | None:
@@ -997,9 +892,7 @@ class AllureGitLabTestInputResolver:
             recursive=False,
         )
         available = {
-            entry.get("path")
-            for entry in entries
-            if entry.get("type") == "blob" and isinstance(entry.get("path"), str)
+            entry.get("path") for entry in entries if entry.get("type") == "blob" and isinstance(entry.get("path"), str)
         }
 
         if has_extension:
@@ -1052,10 +945,7 @@ class AllureGitLabTestInputResolver:
         )
 
     def _repository_web_locator(self, path: str) -> str:
-        return (
-            f"{self.git_url}/{self.project_id}/-/blob/"
-            f"{quote(self.branch, safe='')}/{quote(path, safe='/')}"
-        )
+        return f"{self.git_url}/{self.project_id}/-/blob/{quote(self.branch, safe='')}/{quote(path, safe='/')}"
 
     def _list_repository_tree(
         self,
@@ -1083,28 +973,18 @@ class AllureGitLabTestInputResolver:
             )
             headers = self._git_headers()
             try:
-                content, response_headers = self.http_get(
-                    f"{endpoint}?{query}", headers, self.timeout_seconds
-                )
+                content, response_headers = self.http_get(f"{endpoint}?{query}", headers, self.timeout_seconds)
             except _GitLabPathNotFound:
                 if missing_ok:
                     self._repository_tree_cache[cache_key] = []
                     return []
-                raise TestInputResolutionError(
-                    f"GitLab repository path '{path}' was not found."
-                ) from None
+                raise TestInputResolutionError(f"GitLab repository path '{path}' was not found.") from None
             try:
                 page_entries = json.loads(content)
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise TestInputResolutionError(
-                    f"GitLab repository tree response is not valid JSON: {exc}"
-                ) from exc
-            if not isinstance(page_entries, list) or any(
-                not isinstance(entry, dict) for entry in page_entries
-            ):
-                raise TestInputResolutionError(
-                    "GitLab repository tree response must be an array of objects."
-                )
+                raise TestInputResolutionError(f"GitLab repository tree response is not valid JSON: {exc}") from exc
+            if not isinstance(page_entries, list) or any(not isinstance(entry, dict) for entry in page_entries):
+                raise TestInputResolutionError("GitLab repository tree response must be an array of objects.")
             entries.extend(page_entries)
             next_page = self._header(response_headers, "X-Next-Page")
             if not next_page:
@@ -1113,9 +993,7 @@ class AllureGitLabTestInputResolver:
             try:
                 page = int(next_page)
             except ValueError as exc:
-                raise TestInputResolutionError(
-                    f"GitLab returned an invalid X-Next-Page value: {next_page!r}."
-                ) from exc
+                raise TestInputResolutionError(f"GitLab returned an invalid X-Next-Page value: {next_page!r}.") from exc
 
     def _download_repository_file(self, path: str) -> bytes:
         project = quote(self.project_id, safe="")
@@ -1135,11 +1013,7 @@ class AllureGitLabTestInputResolver:
     @staticmethod
     def _header(headers: Mapping[str, str], name: str) -> str:
         return next(
-            (
-                value
-                for key, value in headers.items()
-                if key.casefold() == name.casefold()
-            ),
+            (value for key, value in headers.items() if key.casefold() == name.casefold()),
             "",
         )
 
@@ -1165,13 +1039,7 @@ class AllureGitLabTestInputResolver:
             if exc.code == 404 and "/api/v4/projects/" in urlsplit(locator).path:
                 raise _GitLabPathNotFound(locator) from exc
             if exc.code == 404:
-                raise _HttpPathNotFound(
-                    f"HTTP source '{locator}' was not found."
-                ) from exc
-            raise TestInputResolutionError(
-                f"Cannot retrieve source '{locator}': {exc}"
-            ) from exc
+                raise _HttpPathNotFound(f"HTTP source '{locator}' was not found.") from exc
+            raise TestInputResolutionError(f"Cannot retrieve source '{locator}': {exc}") from exc
         except (URLError, TimeoutError, OSError) as exc:
-            raise TestInputResolutionError(
-                f"Cannot retrieve source '{locator}': {exc}"
-            ) from exc
+            raise TestInputResolutionError(f"Cannot retrieve source '{locator}': {exc}") from exc
