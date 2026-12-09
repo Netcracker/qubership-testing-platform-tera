@@ -58,7 +58,7 @@ needs. A value written as `${NAME}` is replaced by the value of `NAME`, and a va
 set resolves to an empty string.
 
 | Variable | Used for |
-|---|---|
+| --- | --- |
 | `LLM_API_KEY`, `LLM_HOST`, `LLM_MODEL` | Endpoint, API key, and model name. `TERA_LLM_API_KEY`, `TERA_LLM_HOST`, and `TERA_LLM_MODEL` override the file values. |
 | `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_ID`, `GITLAB_BRANCH` | GitLab Repository API access for TestCase and TestDescription in remote modes. The token is not sent to an Allure host. |
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` | Reading the summary and the test run from S3. |
@@ -88,7 +88,7 @@ entry unless you provide that plugin.
 ## MCP operations
 
 | Operation | Behavior |
-|---|---|
+| --- | --- |
 | `start(summary_source)` | Creates an analysis from the given summary locator and returns `analysisId` and the current status after the initial context is written. The queue is processed in the background. |
 | `resume(analysis_id)` | Continues from the checkpoint after validating the saved state. A workflow that is already `IN_PROGRESS` is not resumed twice. |
 | `status(analysis_id)` | Returns the saved status, the tests that left `PENDING`, and whether a resume is allowed. |
@@ -117,7 +117,7 @@ Git.
 ## Documentation
 
 | Document | Content |
-|---|---|
+| --- | --- |
 | [`docs/workflow.md`](docs/workflow.md) | Stages, queue, resume, cancel, progress, and the boundary of input search |
 | [`docs/design/workflow.md`](docs/design/workflow.md) | The same invariants as a Mermaid diagram |
 | [`docs/schemas/README.md`](docs/schemas/README.md) | Which rule a JSON schema enforces and which one Core enforces |

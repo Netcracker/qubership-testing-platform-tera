@@ -2,12 +2,14 @@
 # Testing Rules
 
 ## General
+
 - Use pytest if it is the existing project testing framework.
 - Follow existing test organization and naming conventions.
 - Inspect existing tests before creating new ones.
 - Do not introduce another testing framework without approval.
 
 ## Test Design
+
 - Test one specific behavior per test where practical.
 - Use descriptive test names.
 - Keep tests independent.
@@ -18,6 +20,7 @@
 ## Test Coverage
 
 When implementing functionality:
+
 - Add tests for new behavior.
 - Update tests affected by implementation changes.
 - Cover normal execution scenarios.
@@ -40,12 +43,14 @@ Pay particular attention to:
 Do not invent additional business scenarios or statuses.
 
 ## Test Data
+
 - Use fixtures for reusable test data.
 - Keep test data isolated from production artifacts.
 - Do not use real credentials or sensitive information.
 - Keep JSON test fixtures consistent with approved schemas.
 
 ## Test Execution
+
 - Run relevant tests after implementation changes.
 - Run the full test suite when changes affect shared components or architecture.
 - Report tests that were executed.
@@ -53,6 +58,7 @@ Do not invent additional business scenarios or statuses.
 - Do not modify tests merely to hide implementation defects.
 
 ## Important
+
 - Do not remove existing tests without explicit approval.
 - Do not weaken assertions to make tests pass.
 - Do not claim that tests passed if they were not executed.
