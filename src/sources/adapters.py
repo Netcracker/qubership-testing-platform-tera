@@ -33,7 +33,11 @@ class _HttpObjectNotFound(SourceAdapterError):
 
 @dataclass(frozen=True)
 class RetrievedSource:
-    """An input file retrieved by a source adapter."""
+    """An input file retrieved by a source adapter.
+
+    ``source_locator`` identifies the retrieved file: a canonical absolute
+    path for a local source, or the remote URL for HTTP and S3 sources.
+    """
 
     source_locator: str
     file_name: str
@@ -114,6 +118,12 @@ class LocalSourceAdapter:
         return scheme is None or scheme == "file"
 
     def fetch(self, locator: str) -> RetrievedSource:
+        """Read a summary file identified by a local path or ``file`` URI.
+
+        The returned source_locator is the canonical absolute path of the
+        selected file, which may differ from the locator as passed: the
+        input may use 8.3 short names, symlinks, or relative segments.
+        """
         if not isinstance(locator, str) or not locator.strip():
             raise SourceAdapterError("A non-empty local source path is required.")
 

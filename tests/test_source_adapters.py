@@ -43,7 +43,10 @@ class LocalSourceAdapterTests(unittest.TestCase):
 
         self.assertEqual(result.file_name, "summary.json")
         self.assertEqual(result.content, b'{"test_details": []}')
-        self.assertEqual(result.source_locator, str(source))
+        # The returned locator is the canonical absolute path, not the input
+        # string: on Windows the input may use 8.3 short names, for example
+        # when TEMP is set to one.
+        self.assertEqual(result.source_locator, str(source.resolve()))
 
     def test_downloads_https_summary_with_safe_snapshot_name(self) -> None:
         response = BytesIO(b'{"test_details": []}')
@@ -71,6 +74,30 @@ class LocalSourceAdapterTests(unittest.TestCase):
 
         self.assertEqual(result.file_name, source.name)
         self.assertEqual(result.content, b"{}")
+
+    def test_reads_file_with_unicode_and_spaces_in_path(self) -> None:
+        directory = self.root / "отчёты прогона"
+        source = directory / "сводка отчёта.json"
+        directory.mkdir()
+        source.write_text("{}", encoding="utf-8")
+
+        result = self.adapter.fetch(str(source))
+
+        self.assertEqual(result.file_name, "сводка отчёта.json")
+        self.assertEqual(result.content, b"{}")
+        self.assertEqual(result.source_locator, str(source.resolve()))
+
+    def test_reads_unicode_file_uri(self) -> None:
+        directory = self.root / "отчёты прогона"
+        source = directory / "сводка.json"
+        directory.mkdir()
+        source.write_text("{}", encoding="utf-8")
+
+        result = self.adapter.fetch(source.as_uri())
+
+        self.assertEqual(result.file_name, "сводка.json")
+        self.assertEqual(result.content, b"{}")
+        self.assertEqual(result.source_locator, str(source.resolve()))
 
     def test_resolves_extensionless_file(self) -> None:
         source = self.root / "email-notification-results-generated.json"
