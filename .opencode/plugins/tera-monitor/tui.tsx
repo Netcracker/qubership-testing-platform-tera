@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import { join } from "node:path"
+import { clearInterval, setInterval } from "node:timers"
 import {
   listAnalyses,
   readAnalysisSnapshot,
@@ -64,6 +65,13 @@ function statusLabel(status: string): string {
     NOT_STARTED: "Не начато",
   }
   return labels[status] ?? status
+}
+
+function phaseColor(theme: TuiTheme, status: string): ThemeColor {
+  if (status === "FAILED") return theme.text.feedback.error.base
+  if (status === "WAITING_FOR_DATA") return theme.text.feedback.warning.base
+  if (status === "COMPLETED") return theme.text.feedback.success.base
+  return theme.text.base
 }
 
 function visibleTests(tests: TestView[], status: TestView["status"]): TestView[] {
@@ -234,13 +242,6 @@ function MonitorPanel(props: { panel: PanelInput }) {
     if (interval) clearInterval(interval)
   })
 
-  const phaseColor = (status: string): ThemeColor => {
-    if (status === "FAILED") return context.theme.text.feedback.error.base
-    if (status === "WAITING_FOR_DATA") return context.theme.text.feedback.warning.base
-    if (status === "COMPLETED") return context.theme.text.feedback.success.base
-    return context.theme.text.base
-  }
-
   return (
     <box flexDirection="column" padding={1} gap={1}>
       <text fg={context.theme.text.base}>TERA Monitor</text>
@@ -262,7 +263,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
       <Show when={view()} keyed>
         {(data) => (
           <scrollbox flexGrow={1} scrollY stickyStart="top" focusable={false}>
-            <AnalysisDetails view={data} theme={context.theme} phaseColor={phaseColor} />
+            <AnalysisDetails view={data} theme={context.theme} />
           </scrollbox>
         )}
       </Show>
@@ -273,7 +274,6 @@ function MonitorPanel(props: { panel: PanelInput }) {
 function AnalysisDetails(props: {
   view: MonitorView
   theme: TuiTheme
-  phaseColor: (status: string) => ThemeColor
 }) {
   const tests = () => props.view.tests
   const failedTests = () => visibleTests(tests(), "FAILED")
@@ -296,14 +296,14 @@ function AnalysisDetails(props: {
   return (
     <box flexDirection="column" gap={1}>
       <text fg={props.theme.text.base}>analysisId: {props.view.analysisId}</text>
-      <text fg={props.phaseColor(props.view.analysisStatus)}>
+      <text fg={phaseColor(props.theme, props.view.analysisStatus)}>
         Состояние: {statusLabel(props.view.analysisStatus)}
       </text>
       <text fg={props.theme.text.muted}>Test-run execution: {props.view.testRunExecutionId || "—"}</text>
       <text fg={props.theme.text.muted}>
         Общий прогресс: {props.view.completedTests}/{props.view.totalTests} ({progressPercent()}%)
       </text>
-      <text fg={props.phaseColor(props.view.currentTestStatus ?? "PENDING")}>
+      <text fg={phaseColor(props.theme, props.view.currentTestStatus ?? "PENDING")}>
         Текущий тест: {props.view.currentTestId ?? "—"} · {currentPosition()}
         {props.view.currentTestStatus ? ` · ${statusLabel(props.view.currentTestStatus)}` : ""}
       </text>
@@ -315,7 +315,7 @@ function AnalysisDetails(props: {
 
       <text fg={props.theme.text.base}>Фазы</text>
       <For each={props.view.phases}>
-        {(phase) => <PhaseRow phase={phase} theme={props.theme} phaseColor={props.phaseColor} />}
+        {(phase) => <PhaseRow phase={phase} theme={props.theme} />}
       </For>
 
       <text fg={props.theme.text.base}>Тесты</text>
@@ -325,15 +325,15 @@ function AnalysisDetails(props: {
           : "0"}
       </text>
       <text fg={props.theme.text.muted}>Обработано очередью: {props.view.completedTests}/{props.view.totalTests}</text>
-      <text fg={props.phaseColor("FAILED")}>
+      <text fg={phaseColor(props.theme, "FAILED")}>
         Ошибки: {failedCount() > 0
           ? `${failedCount()} · ${failedTests().map((test) => test.testCaseId).join(", ")}${failedCount() > failedTests().length ? ", …" : ""}`
           : "0"}
       </text>
       <For each={failedTests()}>
-        {(test) => <text fg={props.phaseColor("FAILED")}>{test.testCaseId}{test.detail ? `: ${test.detail}` : ""}</text>}
+        {(test) => <text fg={phaseColor(props.theme, "FAILED")}>{test.testCaseId}{test.detail ? `: ${test.detail}` : ""}</text>}
       </For>
-      <text fg={props.phaseColor("WAITING_FOR_DATA")}>
+      <text fg={phaseColor(props.theme, "WAITING_FOR_DATA")}>
         Ожидают данные: {waitingCount() > 0
           ? `${waitingCount()} · ${waitingTests().map((test) => test.testCaseId).join(", ")}${waitingCount() > waitingTests().length ? ", …" : ""}`
           : "0"}
@@ -345,7 +345,7 @@ function AnalysisDetails(props: {
           : "0"}
       </text>
       <Show when={props.view.analysisError}>
-        <text fg={props.phaseColor("FAILED")}>Ошибка анализа (код): {props.view.analysisError}</text>
+        <text fg={phaseColor(props.theme, "FAILED")}>Ошибка анализа (код): {props.view.analysisError}</text>
       </Show>
     </box>
   )
@@ -354,18 +354,17 @@ function AnalysisDetails(props: {
 function PhaseRow(props: {
   phase: PhaseView
   theme: TuiTheme
-  phaseColor: (status: string) => ThemeColor
 }) {
   return (
     <box flexDirection="column">
-      <text fg={props.phaseColor(props.phase.status)}>
+      <text fg={phaseColor(props.theme, props.phase.status)}>
         {statusMark(props.phase.status)} {phaseLabel(props.phase.phase)} — {statusLabel(props.phase.status)}
         {props.phase.detail ? ` · ${props.phase.detail}` : ""}
       </text>
       <Show when={props.phase.substeps}>
         <For each={props.phase.substeps}>
           {(step) => (
-            <text fg={props.phaseColor(step.status)}>
+            <text fg={phaseColor(props.theme, step.status)}>
               {`  ${statusMark(step.status)} ${step.phase}: ${statusLabel(step.status)}`}
               {step.detail ? ` · ${step.detail}` : ""}
             </text>

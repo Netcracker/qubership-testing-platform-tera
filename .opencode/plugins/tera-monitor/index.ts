@@ -67,10 +67,10 @@ async function readReport(
   const markdown = await readFile(reportPath, "utf8")
   const lines = markdown.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
   const hasHeading = lines.some((line) => line.startsWith("#"))
-  const hasTable = lines.some((line) => line.includes("|")) && lines.some((line) =>
+  const hasMarkdownTable = lines.some((line) => line.includes("|")) && lines.some((line) =>
     line.includes("|") && /^\|?[\s:-]+\|?$/.test(line) && line.includes("-"),
   )
-  return hasHeading && hasTable ? { analysisId, markdown } : undefined
+  return hasHeading && hasMarkdownTable ? { analysisId, markdown } : undefined
 }
 
 export default Plugin.define({

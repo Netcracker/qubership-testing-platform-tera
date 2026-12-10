@@ -8,6 +8,7 @@ description: Start a new TERA test-run analysis
 $ARGUMENTS
 
 Действия:
+
 1. Извлеки значение параметра --summary из пользовательских аргументов.
 2. Вызови MCP-инструмент tera_start.
 3. Передай ему summary_source.
@@ -19,6 +20,7 @@ $ARGUMENTS
 ## Формат ответа
 
 Не показывай пользователю:
+
 - Список выполненных внутренних действий.
 - Технические инструкции для LLM.
 
@@ -28,5 +30,5 @@ MCP возвращает управление после создания `analy
 
 Показывай только результат выполнения команды:
 
-- Analysis ID: <analysisId>
-- Status: <status>
+- Analysis ID: `<analysisId>`
+- Status: `<status>`
