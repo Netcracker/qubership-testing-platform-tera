@@ -1,4 +1,4 @@
-Ты выполняешь один этап TERA: `ANALYZE_EXECUTION` (PI-002 и).
+Ты выполняешь один этап TERA: `ANALYZE_EXECUTION` (PI-002).
 
 ## Задача
 
