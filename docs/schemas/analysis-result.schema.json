@@ -44,7 +44,7 @@
         "FAILED",
         "CANCELLED"
       ],
-      "description": "Целевой lifecycle status обработки набора (D2 §14.1, DEC-027). WAITING_FOR_LLM — legacy handoff и не входит в целевой enum. COMPLETED устанавливается после обработки всей очереди, в том числе если отдельные тесты имеют per-test INSUFFICIENT_DATA; причины таких исходов находятся в соответствующих testResults[]. При WAITING_FOR_DATA публикуется промежуточный результат с завершёнными и начатыми тестами очереди; при CANCELLED — частичный результат по последнему committed состоянию. Оба статуса имеют root nextAction = null."
+      "description": "Целевой lifecycle status обработки набора (D2 §14.1, DEC-027). COMPLETED означает завершённую очередь, в том числе с отдельными per-test INSUFFICIENT_DATA. WAITING_FOR_DATA означает, что минимум один кейс ожидает входные данные; PARTIAL — что остались только изолированные ошибки обработки кейсов. Для WAITING_FOR_DATA и PARTIAL публикуются завершённые и уже начатые тесты; будущие PENDING-кейсы исключаются. Ожидающий кейс имеет status IN_PROGRESS, кейс с ошибкой — FAILED; оба используют ограниченную неполную форму. Для WAITING_FOR_DATA, PARTIAL и CANCELLED root nextAction равен null. WAITING_FOR_LLM — legacy handoff."
     },
     "tasks": {
       "type": "array",
@@ -219,7 +219,7 @@
     },
     "testResults": {
       "type": "array",
-      "description": "Результаты тестов очереди FAILED/PARTIAL/STOPPED, по одному элементу на уникальный testCaseId. При WAITING_FOR_DATA/CANCELLED включаются завершённые и уже начатые тесты; будущие, ещё не начатые тесты исключаются. Ожидаемый или прерванный тест представлен как IN_PROGRESS с неполной формой (DEC-021, DEC-026; согласование TD-01/STATE-01/RES-01/RES-02).",
+      "description": "Результаты тестов очереди FAILED/PARTIAL/STOPPED, по одному элементу на уникальный testCaseId. При WAITING_FOR_DATA/PARTIAL/CANCELLED включаются завершённые и уже начатые тесты; будущие PENDING тесты исключаются. Ожидающий тест представлен как IN_PROGRESS, тест с изолированной ошибкой — как FAILED; оба используют ограниченную неполную форму.",
       "items": { "$ref": "#/$defs/testResult" }
     }
   },
@@ -291,7 +291,7 @@
         "analysisStatus": {
           "type": "string",
           "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "INSUFFICIENT_DATA", "FAILED"],
-          "description": "Статус анализа конкретного теста: 5 значений (DEC-037 п.7, DEC-040/OQ-18). Неуспешный Self-check после исчерпания повтора или терминальной проверки даёт per-test INSUFFICIENT_DATA и причину в missingInformation; очередь продолжается, root может быть COMPLETED. Для отсутствующего пригодного TestDescription применяются специальные правила DEC-047/048/049: terminal per-test outcome устанавливается только после пользовательского запроса, явного запуска Agent Layer-команды continue-with-fallback --analysis <analysisId> и полного успешного fallback-поиска по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата; ошибка/неполнота оставляет root WAITING_FOR_DATA. Если входной testCasePath отсутствует и полный поиск по TEST_CASE_PATH завершён без совпадения, применяется per-test INSUFFICIENT_DATA с validation INCONCLUSIVE, failureCategory UNKNOWN и nextAction COLLECT_EVIDENCE; ошибка/неполнота поиска не доказывает отсутствие TestCase. При WAITING_FOR_DATA или CANCELLED уже начатый незавершённый тест включается со статусом IN_PROGRESS и неполной формой ниже."
+          "description": "Статус анализа конкретного теста. Неуспешный Self-check после исчерпания повтора или терминальной проверки даёт per-test INSUFFICIENT_DATA и причину в missingInformation; очередь продолжается, root может быть COMPLETED. FAILED обозначает изолированную техническую ошибку обработки кейса и не является бизнес-диагнозом. Для отсутствующего пригодного TestDescription применяются специальные правила DEC-047/048/049: terminal per-test outcome устанавливается только после пользовательского запроса, явного запуска Agent Layer-команды continue-with-fallback --analysis <analysisId> и полного успешного fallback-поиска по всем применимым областям и MCP-источникам TEST_DESIGN_PATH без пригодного результата; ошибка/неполнота оставляет root WAITING_FOR_DATA. Если входной testCasePath отсутствует и полный поиск по TEST_CASE_PATH завершён без совпадения, применяется per-test INSUFFICIENT_DATA с validation INCONCLUSIVE, failureCategory UNKNOWN и nextAction COLLECT_EVIDENCE; ошибка/неполнота поиска не доказывает отсутствие TestCase."
         },
         "validation": {
           "type": "object",
@@ -476,19 +476,13 @@
       },
       "allOf": [
         {
-          "description": "Незавершённый тест в промежуточном/частичном результате: diagnosis отсутствует, validation не выполнялась, flakyAssessment не оценивался, рекомендации и маршрут не выдаются преждевременно; runs сохраняются из входного отчёта. Причина ожидания обязательна при root WAITING_FOR_DATA; при cancel missingInformation может быть пустым, поскольку причину задаёт root analysisStatus.",
+          "description": "Ожидающий или ошибочный тест в промежуточном/частичном результате: diagnosis отсутствует, flakyAssessment не оценивался, рекомендации и маршрут не выдаются. При IN_PROGRESS validation не выполнялась; при FAILED сохраняется результат уже committed VALIDATE_TEST_CASE, если он есть, иначе NOT_PERFORMED. Runs берутся из входного отчёта. При root WAITING_FOR_DATA у IN_PROGRESS обязательна причина ожидания; при PARTIAL у FAILED — причина ошибки; при CANCELLED причина отмены в missingInformation не добавляется.",
           "if": {
-            "properties": { "analysisStatus": { "const": "IN_PROGRESS" } },
+            "properties": { "analysisStatus": { "enum": ["IN_PROGRESS", "FAILED"] } },
             "required": ["analysisStatus"]
           },
           "then": {
             "properties": {
-              "validation": {
-                "properties": {
-                  "status": { "const": "NOT_PERFORMED" },
-                  "coverage": { "type": "null" }
-                }
-              },
               "diagnosis": { "type": "null" },
               "flakyAssessment": {
                 "properties": {
@@ -506,9 +500,9 @@
   },
   "allOf": [
     {
-      "description": "При ожидании данных каждый уже начатый IN_PROGRESS testResult обязан указывать причину ожидания в missingInformation[].",
+      "description": "При WAITING_FOR_DATA у каждого IN_PROGRESS testResult должна быть указана причина ожидания; при PARTIAL у каждого FAILED testResult — причина ошибки в missingInformation[].",
       "if": {
-        "properties": { "analysisStatus": { "const": "WAITING_FOR_DATA" } },
+        "properties": { "analysisStatus": { "enum": ["WAITING_FOR_DATA", "PARTIAL"] } },
         "required": ["analysisStatus"]
       },
       "then": {
@@ -521,6 +515,15 @@
               },
               "then": {
                 "properties": { "missingInformation": { "minItems": 1 } }
+              },
+              "else": {
+                "if": {
+                  "properties": { "analysisStatus": { "const": "FAILED" } },
+                  "required": ["analysisStatus"]
+                },
+                "then": {
+                  "properties": { "missingInformation": { "minItems": 1 } }
+                }
               }
             }
           }
@@ -531,7 +534,7 @@
       "description": "В root состояниях ожидания данных и отмены маршрутизация не предлагается.",
       "if": {
         "properties": {
-          "analysisStatus": { "enum": ["WAITING_FOR_DATA", "CANCELLED"] }
+          "analysisStatus": { "enum": ["WAITING_FOR_DATA", "PARTIAL", "CANCELLED"] }
         },
         "required": ["analysisStatus"]
       },

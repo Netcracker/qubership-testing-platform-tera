@@ -58,6 +58,7 @@ function statusLabel(status: string): string {
     IN_PROGRESS: "Выполняется",
     COMPLETED: "Завершено",
     WAITING_FOR_DATA: "Ожидаются данные",
+    SKIPPED: "Пропущено",
     FAILED: "Ошибка",
     CANCELLED: "Отменён",
     PARTIAL: "Частично выполнен",
@@ -70,7 +71,7 @@ function statusLabel(status: string): string {
 function phaseColor(theme: TuiTheme, status: string): ThemeColor {
   if (status === "FAILED") return theme.text.feedback.error.base
   if (status === "WAITING_FOR_DATA") return theme.text.feedback.warning.base
-  if (status === "COMPLETED") return theme.text.feedback.success.base
+  if (status === "COMPLETED" || status === "SKIPPED") return theme.text.feedback.success.base
   return theme.text.base
 }
 

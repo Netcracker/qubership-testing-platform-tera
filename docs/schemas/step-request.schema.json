@@ -48,7 +48,7 @@
               "committedResults": {
                 "type": "array",
                 "items": { "type": "object", "additionalProperties": true },
-                "description": "Сохранённые результаты тестов и сведения о runs в порядке очереди; элементы содержат данные/refs, достаточные для формирования соответствующих testResults[]."
+                "description": "Сохранённые результаты тестов и сведения о runs в порядке очереди; для WAITING_FOR_DATA/PARTIAL включает завершённые и уже начатые кейсы, но не будущие PENDING-кейсы. Изолированный сбой передаётся как неполный testResult со status FAILED и причиной в missingInformation."
               },
               "currentState": {
                 "type": "object",

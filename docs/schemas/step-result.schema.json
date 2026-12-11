@@ -48,7 +48,7 @@
         "FAILED",
         "SKIPPED"
       ],
-      "description": "Целевой статус шага; при отсутствии обязательного входа активный шаг TEST_RUN, TEST_CASE или DESCRIPTION получает WAITING_FOR_DATA, тогда как root PROCESS_TESTS остаётся IN_PROGRESS. WAITING_FOR_LLM — legacy handoff и не входит в целевой enum."
+      "description": "Целевой статус шага; при отсутствии обязательного входа активный шаг TEST_RUN, TEST_CASE или DESCRIPTION получает WAITING_FOR_DATA, тогда как root PROCESS_TESTS остаётся IN_PROGRESS. При включённой настройке workflow.continue_if_test_description_not_found шаги DESCRIPTION и VALIDATE_TEST_CASE могут фиксироваться как SKIPPED. WAITING_FOR_LLM — legacy handoff и не входит в целевой enum."
     },
     "startedAt": {
       "type": [
@@ -175,6 +175,50 @@
   "allOf": [
     {
       "if": {
+        "properties": {
+          "stepType": { "const": "VALIDATE_TEST_CASE" },
+          "stepStatus": { "const": "SKIPPED" }
+        },
+        "required": ["stepType", "stepStatus"]
+      },
+      "then": {
+        "required": ["stepCommitted", "output"],
+        "properties": {
+          "stepCommitted": { "const": true },
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["matrix"],
+            "properties": { "matrix": { "type": "array", "maxItems": 0 } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stepType": { "const": "DESCRIPTION" },
+          "stepStatus": { "const": "SKIPPED" }
+        },
+        "required": ["stepType", "stepStatus"]
+      },
+      "then": {
+        "required": ["stepCommitted", "output"],
+        "properties": {
+          "stepCommitted": { "const": true },
+          "error": { "type": "null" },
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["inputRefs"],
+            "properties": { "inputRefs": { "type": "array", "maxItems": 0 } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
         "properties": { "stepType": { "const": "PUBLISH" } },
         "required": ["stepType"]
       },
@@ -184,7 +228,7 @@
       }
     },
     {
-      "description": "Структурированный результат шага. Состав зависит от stepType; для завершённых LLM-этапов структура output ограничена условными схемами ниже. Для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH сохраняется полный объект analysisResult, сформированный LLM; Core валидирует его и публикует без изменения содержимого.",
+      "description": "Структурированный результат шага. Состав зависит от stepType; для завершённых LLM-этапов структура output ограничена условными схемами ниже. Для пропущенного VALIDATE_TEST_CASE при включённой настройке отсутствующего TestDescription output содержит пустую matrix. Для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH сохраняется полный объект analysisResult, сформированный LLM; Core валидирует его и публикует без изменения содержимого.",
       "if": {
         "properties": {
           "stepType": {

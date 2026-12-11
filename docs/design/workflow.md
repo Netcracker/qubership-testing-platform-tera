@@ -1,199 +1,233 @@
-# Workflow design
+# Проект workflow
 
-## Scope
+## Область описания
 
-This diagram records the current sequential workflow implemented by Python
-Core. It processes eligible tests from one summary report in their original
-order and publishes one analysis result after the test queue is complete, then
-generates the human-readable Markdown report from the published result.
+Диаграмма описывает текущий последовательный workflow, реализованный ядром
+Python. Он обрабатывает подходящие тесты из одного summary в исходном порядке,
+публикует результат анализа после завершения очереди и формирует
+человекочитаемый Markdown-отчёт по опубликованному результату.
 
 ```mermaid
 flowchart TD
-    A["MCP start(summary_source)"] --> B["Create one analysisId"]
-    B --> C["Fetch and validate summary JSON"]
-    C --> D["Snapshot summary + manifest under analysisId/inputs/"]
-    D --> E["Build analysis-context.json; validate against schema"]
-    E --> E1["Return analysisId + status"]
-    E1 --> BG["Continue workflow in background"]
-    BG --> F{"Any queued tests?"}
+    A["MCP start(summary_source)"] --> B["Создать один analysisId"]
+    B --> C["Получить и проверить summary JSON"]
+    C --> D["Сохранить snapshot summary и manifest в analysisId/inputs/"]
+    D --> E["Создать analysis-context.json и проверить по схеме"]
+    E --> E1["Вернуть analysisId и status"]
+    E1 --> BG["Продолжить workflow в фоне"]
+    BG --> F{"Есть тесты в очереди?"}
 
-    F -- No --> P0["PUBLISH with empty committedResults"]
-    F -- Yes --> G["Select queue[currentIndex] in source order"]
+    F -- Нет --> P0["PUBLISH с пустым committedResults"]
+    F -- Да --> G["Выбрать queue[currentIndex] в исходном порядке"]
 
-    G --> H["TEST_RUN: resolve and snapshot TestRun"]
-    H --> I{"TestRun available?"}
-    I -- No --> W["Persist missing input + checkpoint"]
-    W --> WD["Set WAITING_FOR_DATA; return without LLM calls"]
-    I -- Yes --> H1["Commit TEST_RUN step"]
-    H1 --> J["TEST_CASE: resolve and snapshot TestCase + direct dependencies"]
-    J --> J1{"TestCase available?"}
-    J1 -- No --> W
-    J1 -- Yes --> J2["Commit TEST_CASE step"]
-    J2 --> J3["DESCRIPTION: resolve and snapshot TestDescription"]
-    J3 --> J4{"TestDescription available?"}
-    J4 -- No --> W
-    J4 -- Yes --> K0["Commit DESCRIPTION step"]
+    G --> H["TEST_RUN: найти и сохранить snapshot TestRun"]
+    H --> I{"TestRun доступен?"}
+    I -- Нет --> W["Зафиксировать WAITING_FOR_DATA для кейса"]
+    W --> O
+    I -- Да --> H1["Зафиксировать шаг TEST_RUN"]
+    H1 --> J["TEST_CASE: найти и сохранить snapshot TestCase и прямых зависимостей"]
+    J --> J1{"TestCase доступен?"}
+    J1 -- Нет --> W
+    J1 -- Да --> J2["Зафиксировать шаг TEST_CASE"]
+    J2 --> J3["DESCRIPTION: найти и сохранить snapshot TestDescription"]
+    J3 --> J4{"TestDescription доступен?"}
+    J4 -- "Нет; настройка false" --> W
+    J4 -- "Нет; настройка true" --> J5["Зафиксировать DESCRIPTION как SKIPPED"]
+    J5 --> J6["Зафиксировать VALIDATE_TEST_CASE как SKIPPED; matrix = []"]
+    J6 --> L
+    J4 -- Да --> K0["Зафиксировать шаг DESCRIPTION"]
 
-    K0 --> K["VALIDATE_TEST_CASE prompt"]
-    K --> K1["Validate response; save step + state"]
-    K1 --> L["ANALYZE_EXECUTION prompt with validation output"]
-    L --> L1["Validate response; save step + state"]
-    L1 --> M["CLASSIFY_FAILURE prompt with prior outputs"]
-    M --> M1["Validate response; save step + state"]
-    M1 --> N["Commit per-test result; advance queue index"]
-    N --> O{"More tests?"}
-    O -- Yes --> G
-    O -- No --> P["PUBLISH once with all committed test results"]
-    P0 --> Q["Validate complete analysisResult"]
+    K0 --> K["Вызвать prompt VALIDATE_TEST_CASE"]
+    K --> K1["Проверить ответ; сохранить шаг и состояние"]
+    K1 --> L["Вызвать ANALYZE_EXECUTION с результатом валидации"]
+    L --> L1["Проверить ответ; сохранить шаг и состояние"]
+    L1 --> M["Вызвать CLASSIFY_FAILURE с предыдущими результатами"]
+    M --> M1["Проверить ответ; сохранить шаг и состояние"]
+    M1 --> N["Зафиксировать результат теста"]
+    H -. "Ошибка входа" .-> TF["Зафиксировать FAILED только для кейса"]
+    J -. "Ошибка входа" .-> TF
+    J3 -. "Ошибка входа" .-> TF
+    K -. "Ошибка LLM или схемы" .-> TF
+    L -. "Ошибка LLM или схемы" .-> TF
+    M -. "Ошибка LLM или схемы" .-> TF
+    TF --> O{"Остались тесты?"}
+    N --> O
+    O -- Да --> G
+    O -- Нет --> T["Определить lifecycle: WAITING_FOR_DATA, PARTIAL или COMPLETED"]
+    T --> P["Вызвать PUBLISH с завершёнными и начатыми кейсами"]
+    P0 --> Q["Проверить полный analysisResult"]
     P --> Q
-    Q --> R["Save analysis_result.json + publish step/state"]
-    R --> S["Analysis result remains in artifacts"]
-    S --> RP["REPORT: revalidate published result; one text-only LLM call"]
-    RP --> RPV{"Markdown report with heading + table?"}
-    RPV -- Yes --> RPO["Save analysis_report.md; commit REPORT step; add FINAL_REPORT artifact"]
-    RPV -- "No, after one retry" --> RPF["Mark step-report FAILED; keep analysis_result.json committed; allow resume"]
-    RPO --> DONE["ANALYSIS_COMPLETED"]
+    Q --> R["Сохранить analysis_result.json, шаг PUBLISH и состояние"]
+    R --> S["Результат анализа сохранён среди артефактов"]
+    S --> RP["REPORT: проверить опубликованный результат; один текстовый вызов LLM"]
+    RP --> RPV{"Markdown-отчёт содержит заголовок и таблицу?"}
+    RPV -- Да --> RPO["Сохранить analysis_report.md, шаг REPORT и артефакт FINAL_REPORT"]
+    RPV -- "Нет после одной повторной попытки" --> RPF["Отметить step-report как FAILED; сохранить analysis_result.json и разрешить resume"]
+    RPO --> DONE["АНАЛИЗ ЗАВЕРШЁН"]
     RPF --> DONE
 
-    RR["MCP resume(analysisId)"] --> RG{"Status IN_PROGRESS?"}
-    RG -- Да --> RI["Return current status and test list"]
-    RG -- Нет --> RV["Validate checkpoint and committed artifacts"]
-    RV --> RS["Persist IN_PROGRESS + resumeFromStepId"]
-    RS --> RR0["Return analysisId, status, resumeFromStepId"]
-    RS --> RB["Continue resumed workflow in background"]
-    RB --> F
+    RR["MCP resume(analysisId, test_case_id?)"] --> RG{"Status IN_PROGRESS?"}
+    RG -- Да --> RI["Вернуть текущий статус и список тестов"]
+    RG -- Нет --> RV["Проверить checkpoint и зафиксированные артефакты"]
+    RV --> RS["Сохранить IN_PROGRESS и resumeFromStepId"]
+    RS --> RR0["Вернуть analysisId, status и resumeFromStepId"]
+    RS --> RB{"Адресный resume?"}
+    RB -- "Нет" --> RA["Продолжить очередь с первого незакоммиченного шага"]
+    RB -- "Да" --> RC["Обработать только выбранный кейс с первого незакоммиченного шага"]
+    RA --> F
+    RC --> T
 
-    E -. "Событие прогресса" .-> EV["Workflow Events"]
-    EV -. "Вывод в stderr" .-> CE["Console Reporter"]
-    EV -. "Background worker: stderr" .-> CE
+    E -. "Событие прогресса" .-> EV["События workflow"]
+    EV -. "Вывод в stderr" .-> CE["Отчёт в консоль"]
+    EV -. "Фоновый worker: stderr" .-> CE
     EV --> JR["workflow-events.jsonl"]
-    EV --> BR["Progress Bridge"]
-    BR --> PS["Progress Tool shared state"]
-    PS --> PT["Progress Tool TUI Plugin"]
-    JR -. "Только сигнал обновления" .-> TM["TERA Monitor TUI panel"]
+    EV --> BR["Мост прогресса"]
+    BR --> PS["Общее состояние Progress Tool"]
+    PS --> PT["TUI-плагин Progress Tool"]
+    JR -. "Только сигнал обновления" .-> TM["Панель TERA Monitor в TUI"]
     ST["analysis-context.json + checkpoint"] --> TM
     TM -. "Повторное чтение snapshot" .-> ST
 
-    C -. "invalid/unreadable input" .-> X["Return workflow error"]
-    K -. "LLM/schema error" .-> Y["Persist failure state; stop workflow"]
-    L -. "LLM/schema error" .-> Y
-    M -. "LLM/schema error" .-> Y
-    P -. "LLM/schema error" .-> Y
+    C -. "Некорректный или недоступный summary" .-> X["Вернуть ошибку workflow"]
+    P -. "Ошибка LLM или схемы" .-> Y
+    Y["Ошибка публикации или хранения фатальна"]
 ```
 
-## Per-test phase sequence
+## Последовательность этапов одного теста
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Core as Python Core
+    participant Core as Ядро Python
     participant Resolver as TestInputResolver
-    participant Store as LocalAnalysisStore
-    participant LLM as LLM client
+    participant Store as Локальное хранилище анализа
+    participant LLM as Клиент LLM
     participant Events as События workflow
-    participant Reporter as Отображение stderr и MCP progress
+    participant Reporter as Отображение stderr и прогресса MCP
 
-    loop Each eligible test, preserving summary order
-        Core->>Core: Select queue[currentIndex]. Persist active checkpoint
-        Core-->>Events: TEST_STARTED
+    loop Каждый подходящий тест в исходном порядке summary
+        Core->>Core: Выбрать queue[currentIndex]; сохранить активный checkpoint
+        Core-->>Events: Начат тест
         Events-->>Reporter: Показать событие
-        Core->>Resolver: resolve_test_run(test, summary)
-        Resolver-->>Core: TestRun (or missing)
-        alt TestRun missing
-            Core->>Store: Commit TEST_RUN as WAITING_FOR_DATA
-            Note over Core,LLM: Stop this start request. Do not skip to another test or call LLM
-        else TestRun available
-            Core->>Store: Snapshot and commit TEST_RUN + checkpoint
-            Core-->>Events: PHASE_COMPLETED(TEST_RUN)
+        Core->>Resolver: Найти TestRun для test и summary
+        Resolver-->>Core: TestRun или отсутствие
+        alt TestRun отсутствует
+            Core->>Store: Зафиксировать TEST_RUN со статусом WAITING_FOR_DATA
+            Note over Core,LLM: Для этого кейса LLM не вызывается; сохранить ожидание и продолжить очередь
+        else TestRun доступен
+            Core->>Store: Сохранить snapshot и зафиксировать TEST_RUN + checkpoint
+            Core-->>Events: Завершён этап TEST_RUN
             Events-->>Reporter: Показать событие
-            Core->>Resolver: resolve_test_case(TestRun, test, summary)
-            Resolver-->>Core: TestCase (or missing)
-            alt TestCase missing
-                Core->>Store: Commit TEST_CASE as WAITING_FOR_DATA
-                Note over Core,LLM: Stop this start request. Do not call LLM
-            else TestCase available
-                Core->>Store: Snapshot TestCase + dependencies. Commit TEST_CASE
-                Core-->>Events: PHASE_COMPLETED(TEST_CASE)
+            Core->>Resolver: Найти TestCase по TestRun, test и summary
+            Resolver-->>Core: TestCase или отсутствие
+            alt TestCase отсутствует
+                Core->>Store: Зафиксировать TEST_CASE со статусом WAITING_FOR_DATA
+                Note over Core,LLM: Для этого кейса LLM не вызывается; сохранить ожидание и продолжить очередь
+            else TestCase доступен
+                Core->>Store: Сохранить snapshot TestCase и зависимостей; зафиксировать TEST_CASE
+                Core-->>Events: Завершён этап TEST_CASE
                 Events-->>Reporter: Показать событие
-                Core->>Resolver: resolve_test_description(TestCase, test, summary)
-                Resolver-->>Core: TestDescription (or missing)
-                alt TestDescription missing
-                    Core->>Store: Commit DESCRIPTION as WAITING_FOR_DATA
-                    Note over Core,LLM: Stop this start request. Do not call LLM
-                else All required inputs available
-                    Core->>Store: Snapshot and commit DESCRIPTION + checkpoint
-                    Core-->>Events: PHASE_COMPLETED(DESCRIPTION)
+                Core->>Resolver: Найти TestDescription по TestCase, test и summary
+                Resolver-->>Core: TestDescription или отсутствие
+                alt TestDescription отсутствует
+                    alt Настройка продолжения выключена
+                        Core->>Store: Зафиксировать DESCRIPTION как WAITING_FOR_DATA
+                        Note over Core,LLM: Для этого кейса LLM не вызывается; сохранить ожидание и продолжить очередь
+                    else Настройка продолжения включена
+                        Core->>Store: Зафиксировать DESCRIPTION как SKIPPED
+                        Core->>Store: Зафиксировать VALIDATE_TEST_CASE как SKIPPED; matrix = []
+                        Note over Core: validation = NOT_PERFORMED; продолжить с ANALYZE_EXECUTION
+                    end
+                else TestDescription доступен
+                    Core->>Store: Сохранить snapshot и зафиксировать DESCRIPTION + checkpoint
+                    Core-->>Events: Завершён этап DESCRIPTION
                     Events-->>Reporter: Показать событие
-                    Core->>LLM: VALIDATE_TEST_CASE(prepared input contents)
-                    LLM-->>Core: matrix + evidence + missing information
-                    Core->>Store: Save step result and checkpoint
-                    Core-->>Events: PHASE_COMPLETED(VALIDATE_TEST_CASE)
+                    Core->>LLM: VALIDATE_TEST_CASE с подготовленными входами
+                    LLM-->>Core: matrix, evidence и недостающая информация
+                    Core->>Store: Сохранить результат шага и checkpoint
+                    Core-->>Events: Завершён этап VALIDATE_TEST_CASE
                     Events-->>Reporter: Показать событие
-                    Core->>LLM: ANALYZE_EXECUTION(prepared inputs + validation result)
-                    LLM-->>Core: execution analysis + evidence + missing information
-                    Core->>Store: Save step result and checkpoint
-                    Core-->>Events: PHASE_COMPLETED(ANALYZE_EXECUTION)
-                    Events-->>Reporter: Показать событие
-                    Core->>LLM: CLASSIFY_FAILURE(prepared inputs + validation + execution)
-                    LLM-->>Core: diagnosis + evidence + missing information
-                    Core->>Store: Save step result and checkpoint
-                    Core-->>Events: PHASE_COMPLETED(CLASSIFY_FAILURE)
-                    Events-->>Reporter: Display progress
-                    Core->>Core: Commit test result. Advance to next queue item
                 end
+                Core->>LLM: ANALYZE_EXECUTION с подготовленными входами и результатом валидации
+                LLM-->>Core: Анализ выполнения, evidence и недостающая информация
+                Core->>Store: Сохранить результат шага и checkpoint
+                Core-->>Events: Завершён этап ANALYZE_EXECUTION
+                Events-->>Reporter: Показать событие
+                Core->>LLM: CLASSIFY_FAILURE с входами, валидацией и анализом выполнения
+                LLM-->>Core: Диагноз, evidence и недостающая информация
+                Core->>Store: Сохранить результат шага и checkpoint
+                Core-->>Events: Завершён этап CLASSIFY_FAILURE
+                Events-->>Reporter: Показать прогресс
+                Core->>Core: Зафиксировать результат теста; перейти к следующему элементу очереди
             end
         end
     end
 
-    Core->>LLM: PUBLISH once (all committed results + current state)
-    LLM-->>Core: Complete analysisResult
-    Core->>Core: Validate result schema and queue order
-    Core->>Store: Save publish step, analysis_result.json, final state
-    Core-->>Events: PHASE_COMPLETED(PUBLISH)
+    Note over Core: Ошибка обработки одного кейса фиксируется как per-test FAILED; очередь продолжается. Ошибки checkpoint и хранения фатальны.
+
+    Core->>LLM: Вызвать PUBLISH с завершёнными и уже начатыми результатами и целевым lifecycle status
+    LLM-->>Core: Полный analysisResult
+    Core->>Core: Проверить схему результата и порядок очереди
+    Core->>Store: Сохранить шаг PUBLISH, analysis_result.json и итоговое состояние
+    Core-->>Events: Завершён этап PUBLISH
     Events-->>Reporter: Показать событие
-    Core->>Store: Read and revalidate analysis_result.json (schema + analysisId)
-    Core->>LLM: REPORT prompt (analysisId, analysisDate, analysisResult)
-    LLM-->>Core: Markdown report, up to two attempts
-    alt Report generated and saved
-        Core->>Store: Save analysis_report.md, commit REPORT step, add FINAL_REPORT artifact
-        Core-->>Events: PHASE_COMPLETED(REPORT)
-    else Report unavailable
-        Note over Core,LLM: step-report FAILED, analysis_result.json stays committed, resume can retry REPORT
-        Core-->>Events: PHASE_FAILED(REPORT)
+    Core->>Store: Прочитать и повторно проверить analysis_result.json (схема + analysisId)
+    Core->>LLM: Prompt REPORT (analysisId, analysisDate, analysisResult)
+    LLM-->>Core: Markdown-отчёт, не более двух попыток
+    alt Отчёт сформирован и сохранён
+        Core->>Store: Сохранить analysis_report.md, зафиксировать REPORT, добавить артефакт FINAL_REPORT
+        Core-->>Events: Завершён этап REPORT
+    else Отчёт недоступен
+        Note over Core,LLM: step-report получает FAILED; analysis_result.json остаётся зафиксированным; resume может повторить REPORT
+        Core-->>Events: Этап REPORT завершился ошибкой
     end
     Events-->>Reporter: Показать событие
-    Core->>Store: Final state: planStatus COMPLETED
-    Core-->>Events: ANALYSIS_COMPLETED
+    Core->>Store: Сохранить итоговое состояние и соответствующий lifecycle status
+    Core-->>Events: Анализ завершён
     Events-->>Reporter: Показать событие
-    Core-->>Core: Return machine-readable result and display text
+    Core-->>Core: Вернуть машинный результат и текстовое представление
 ```
 
-## Queue and persistence invariants
+## Инварианты очереди и сохранения состояния
 
-- The queue includes only `FAILED`, `PARTIAL`, and `STOPPED` summary entries.
-- Eligible entries retain their order from `test_details`; the workflow does
-  not sort them.
-- The same `analysisId` is used by the input snapshots, state, step files, and
-  published result.
-- The per-test LLM order is fixed:
+- Очередь включает только записи summary со статусами `FAILED`, `PARTIAL` и
+  `STOPPED`.
+- Порядок подходящих записей из `test_details` сохраняется; workflow их не
+  сортирует.
+- Один и тот же `analysisId` используется в snapshots входов, состоянии,
+  файлах шагов и опубликованном результате.
+- Порядок этапов анализа каждого теста фиксирован:
   `VALIDATE_TEST_CASE` → `ANALYZE_EXECUTION` → `CLASSIFY_FAILURE`.
-- Input preparation is explicit and sequential: `TEST_RUN` → `TEST_CASE` →
-  `DESCRIPTION`. Each step is committed before the next starts, and a missing
-  required input marks only its active step `WAITING_FOR_DATA`.
-- Each committed phase result is saved under `steps/` and its ref/checkpoint is
-  recorded in `analysis-context.json` before the next phase begins.
-- `PUBLISH` runs once, after every queue entry has committed, and receives
-  committed results in queue order.
-- `REPORT` runs once after `PUBLISH`, revalidates the published
-  `analysis_result.json` against the schema and `analysisId`, and requests a
-  Markdown report from the LLM in at most two attempts. A REPORT failure
-  (`REPORT_GENERATION_FAILED`, `REPORT_SAVE_FAILED`, `REPORT_STATE_SAVE_FAILED`)
-  marks only `step-report` failed, keeps the published result committed, and
-  allows `resume` to retry `REPORT`; the analysis lifecycle status stays
-  `COMPLETED`. The report has no JSON schema: its structure is defined by
-  `src/agents/prompts/report.md` and the minimal heading-plus-table check.
-- If required input data is missing, the workflow persists `WAITING_FOR_DATA`,
-  keeps the current test selected, and makes no LLM call.
+- Подготовка входов выполняется последовательно: `TEST_RUN` → `TEST_CASE` →
+  `DESCRIPTION`. Каждый шаг фиксируется до запуска следующего; отсутствие
+  обязательного входа переводит только активный шаг в `WAITING_FOR_DATA`. Если
+  `workflow.continue_if_test_description_not_found = true`, отсутствие
+  TestDescription приводит к фиксации `DESCRIPTION` и `VALIDATE_TEST_CASE` со
+  статусом `SKIPPED`; последний шаг содержит пустую матрицу, а валидация получает
+  `NOT_PERFORMED`. Анализ и классификация продолжаются. Эта ветка используется
+  только при штатном результате резолвера «не найдено»; ошибки доступа к
+  источнику остаются ошибками.
+- Результат каждого зафиксированного этапа сохраняется в `steps/`, а его ref и
+  checkpoint записываются в `analysis-context.json` до начала следующего этапа.
+- После прохода очереди `PUBLISH` формирует результат в исходном порядке. Root
+  status `WAITING_FOR_DATA` используется, если хотя бы один кейс ожидает входы;
+  `PARTIAL` — если остались только изолированные ошибки кейсов. В промежуточную
+  публикацию входят завершённые и уже начатые кейсы, но не будущие `PENDING`.
+  Ошибка одного кейса не останавливает очередь; ошибки checkpoint, manifest,
+  snapshots и записи состояния остаются фатальными.
+- `REPORT` выполняется после `PUBLISH`, повторно проверяет опубликованный
+  `analysis_result.json` по схеме и `analysisId`, затем запрашивает у LLM Markdown-
+  отчёт максимум в двух попытках. При ошибке REPORT (`REPORT_GENERATION_FAILED`,
+  `REPORT_SAVE_FAILED`, `REPORT_STATE_SAVE_FAILED`) только `step-report` получает
+  статус FAILED; опубликованный результат остаётся зафиксированным, а `resume`
+  может повторить REPORT. Lifecycle-статус анализа остаётся `COMPLETED`. JSON-схемы
+  отчёта нет: его структуру задаёт `src/agents/prompts/report.md` и минимальная
+  проверка заголовка и таблицы.
+- Если обязательные входные данные отсутствуют, workflow сохраняет
+  `WAITING_FOR_DATA` на шаге кейса и продолжает проверять остальные кейсы; для
+  ожидающего кейса вызовы LLM не выполняются. После прохода очереди PUBLISH
+  формирует промежуточный результат, а REPORT создаёт отчёт по опубликованному
+  результату.
 - События прогресса отправляются после соответствующей записи на диск;
   отображение не управляет оркестрацией и сохранением.
 - MCP progress передаётся через `Context.report_progress`; вывод в консоль
@@ -205,11 +239,13 @@ sequenceDiagram
 - Процент очереди вычисляется только из позиции теста и размера очереди; это не
   оценка прогресса внутри текущего теста. JSONL-журнал не используется для
   восстановления checkpoint или состояния Progress Tool.
-- Resume продолжает workflow с первого незакоммиченного шага после последнего
-  успешно завершённого, повторно используя только проверенные state, snapshots
-  и результаты зафиксированных шагов. Lifecycle status не определяет
-  возможность/позицию продолжения; история событий не используется для
-  восстановления.
+- Обычный Resume продолжает очередь с первого незакоммиченного шага. Адресный
+  Resume с `testCaseId` обрабатывает только выбранный кейс с его первого
+  незакоммиченного шага; другие незавершённые кейсы остаются для отдельных
+  resume. При адресном resume повторно выполняются PUBLISH и REPORT; обычный
+  REPORT-only resume не инвалидирует PUBLISH. Повторно
+  используются только проверенные state, snapshots и результаты committed
+  шагов; история событий не является источником восстановления.
 - Cancel допускается только для workflow со статусом `IN_PROGRESS`, активного в
   текущем MCP-процессе. Core дожидается текущего вызова LLM, не фиксирует ответ
   незавершённого шага и останавливается до следующего шага. Фиксация ответа и
@@ -223,9 +259,9 @@ sequenceDiagram
   события OpenCode, MCP progress, сообщения сессии и содержимое событий LLM
   панелью не используются. Закрытие панели останавливает только её периодическое
   чтение.
-- `analysis-context.json` is generated data validated by
-  `docs/schemas/analysis-context.schema.json`; the schema file is not generated
-  or changed by a workflow run.
+- `analysis-context.json` — сгенерированные данные, проверяемые по
+  `docs/schemas/analysis-context.schema.json`; файл схемы не генерируется и не
+  изменяется при запуске workflow.
 
 ## Текущая граница разрешения входов
 
@@ -237,12 +273,13 @@ TestRun отбирается по точному совпадению `test_name
 имя файла TestCase берётся из `labels` с именем `suite`. При неоднозначном
 basename TestCase файл не выбирается. Явный `path` для TestRun/TestCase
 исключает альтернативный поиск. Для TestDescription явный `path` имеет
-приоритет; иначе по step имени найденного TestCase выполняется рекурсивный
+приоритет; иначе по имени найденного TestCase выполняется рекурсивный
 регистронезависимый поиск в `test_design_path` (локально для локального summary,
 в GitLab для HTTP(S)- и S3-summary). При нескольких совпадениях выбирается
-лексикографически первый путь. Если описание не найдено, workflow
-останавливается в `WAITING_FOR_DATA` без вызова LLM; ошибки доступа не считаются
-отсутствием файла.
+лексикографически первый путь. Если описание не найдено, по умолчанию workflow
+останавливается в `WAITING_FOR_DATA` без вызова LLM; при включённой настройке
+продолжения пропускаются DESCRIPTION и VALIDATE_TEST_CASE. Ошибки доступа не
+считаются отсутствием файла.
 
 `allure-results` ищется рядом с каталогом запуска; если summary находится во
 вложенном `email-notification-generated`, каталогом запуска считается его
@@ -256,5 +293,5 @@ basename TestCase файл не выбирается. Явный `path` для T
 попадают в manifest как `TEST_CASE_DEPENDENCY` и доступны LLM вместе с кодом
 TestCase, но не влияют на проверку обязательной полноты входов.
 
-See [`../workflow.md`](../workflow.md) for the workflow contract and persisted
-artifact layout.
+См. [`../workflow.md`](../workflow.md) для контракта workflow и структуры
+сохраняемых артефактов.

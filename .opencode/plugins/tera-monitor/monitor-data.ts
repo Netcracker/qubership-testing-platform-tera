@@ -394,7 +394,9 @@ function aggregatePrepareStatus(steps: PhaseView[]): string {
   if (statuses.includes("FAILED")) return "FAILED"
   if (statuses.includes("WAITING_FOR_DATA")) return "WAITING_FOR_DATA"
   if (statuses.includes("IN_PROGRESS")) return "IN_PROGRESS"
-  if (statuses.length > 0 && statuses.every((status) => status === "COMPLETED")) return "COMPLETED"
+  if (statuses.length > 0 && statuses.every((status) => status === "COMPLETED" || status === "SKIPPED")) {
+    return "COMPLETED"
+  }
   return "PENDING"
 }
 

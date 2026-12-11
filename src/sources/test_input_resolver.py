@@ -226,9 +226,42 @@ class AllureGitLabTestInputResolver:
     ) -> InputFile | None:
         """Resolve only the TestDescription, using the previously found TestCase."""
         summary_locator, summary_scheme = self._summary_context(summary)
+        explicit = self._artifact_path(test.get("testDescription"))
+        if explicit is not None:
+            explicit_scheme = _locator_scheme(explicit)
+            if explicit_scheme in {"http", "https"}:
+                parsed = urlsplit(explicit)
+                git_url = urlsplit(self.git_url)
+                if (parsed.scheme, parsed.netloc) != (git_url.scheme, git_url.netloc):
+                    raise TestInputResolutionError(
+                        "An explicit TestDescription URL must use the configured GitLab host."
+                    )
+                repository_path = self._gitlab_repository_path(explicit)
+                if repository_path is None:
+                    raise TestInputResolutionError("Explicit TestDescription URL is not a configured GitLab file locator.")
+                return self._download_test_description(repository_path)
+            if explicit_scheme in {None, "file"}:
+                path = self._local_candidate(explicit, summary_locator, self.test_design_paths)
+                if path is None:
+                    return None
+                return _as_input_file(str(path.resolve()), self._read_local_file(path))
+            raise TestInputResolutionError("Explicit TestDescription locator must be a local path or GitLab URL.")
         if summary_scheme in {"", "file"}:
             return self._find_local_test_description(test, summary_locator, test_case)
+        if test_case is not None and _locator_scheme(test_case.source_locator) in {None, "file"}:
+            local_description = self._find_local_test_description(test, summary_locator, test_case)
+            if local_description is not None:
+                return local_description
         return self._find_test_description(test, test_case)
+
+    def _download_test_description(self, repository_path: str) -> InputFile:
+        try:
+            content = self._download_repository_file(repository_path)
+        except _GitLabPathNotFound as exc:
+            raise TestInputResolutionError(
+                "Selected GitLab TestDescription disappeared before it could be downloaded."
+            ) from exc
+        return _as_input_file(self._repository_web_locator(repository_path), content)
 
     @staticmethod
     def _summary_context(summary: Mapping[str, Any]) -> tuple[str, str]:
@@ -431,13 +464,7 @@ class AllureGitLabTestInputResolver:
         if not matches:
             return None
         selected_path = min(matches)
-        try:
-            content = self._download_repository_file(selected_path)
-        except _GitLabPathNotFound as exc:
-            raise TestInputResolutionError(
-                "Selected GitLab TestDescription disappeared before it could be downloaded."
-            ) from exc
-        return _as_input_file(self._repository_web_locator(selected_path), content)
+        return self._download_test_description(selected_path)
 
     def _find_s3_test_run(self, test_name: str, summary_locator: str, test: Mapping[str, Any]) -> InputFile | None:
         explicit = self._artifact_path(test.get("testRunReport"))
@@ -602,12 +629,20 @@ class AllureGitLabTestInputResolver:
             return None
         if _locator_scheme(locator) not in {None, "file"}:
             return None
-        search_roots = self._local_search_roots(
-            summary_locator,
-            self.test_design_paths if configured is None else configured,
-        )
-        summary_path = self.local_adapter._path_from_locator(summary_locator)
-        candidate_roots = [summary_path.parent, *search_roots]
+        configured_paths = self.test_design_paths if configured is None else configured
+        if _locator_scheme(summary_locator) in {None, "file"}:
+            search_roots = self._local_search_roots(summary_locator, configured_paths)
+            summary_path = self.local_adapter._path_from_locator(summary_locator)
+            candidate_roots = [summary_path.parent, *search_roots]
+        else:
+            candidate_roots = [self.project_root]
+            for configured_path in configured_paths:
+                root = Path(configured_path).expanduser()
+                if not root.is_absolute():
+                    root = self.project_root / root
+                if root.is_dir():
+                    candidate_roots.append(root.resolve())
+        candidate_roots = list(dict.fromkeys(root.resolve() for root in candidate_roots if root.is_dir()))
         for candidate_root in candidate_roots:
             candidate = candidate_root / locator
             try:

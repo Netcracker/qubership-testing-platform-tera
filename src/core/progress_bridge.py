@@ -180,7 +180,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
             phase_status = _status_for_event(event)
             if event.event_type is WorkflowEventType.PHASE_STARTED:
                 progress: float | None = 0.0
-            elif event.event_type is WorkflowEventType.PHASE_COMPLETED:
+            elif event.event_type in {WorkflowEventType.PHASE_COMPLETED, WorkflowEventType.PHASE_SKIPPED}:
                 progress = 1.0
             else:
                 progress = None
@@ -246,7 +246,7 @@ class ProgressBridgeReporter(WorkflowEventReporter):
                 }
                 if event.event_type is WorkflowEventType.PHASE_STARTED:
                     phase_update["progress"] = 0.0
-                elif event.event_type is WorkflowEventType.PHASE_COMPLETED:
+                elif event.event_type in {WorkflowEventType.PHASE_COMPLETED, WorkflowEventType.PHASE_SKIPPED}:
                     phase_update["progress"] = 1.0
                 updates.append(phase_update)
 
@@ -434,6 +434,8 @@ def _cascade_close_descendants(
 def _status_for_event(event: WorkflowEvent) -> str:
     if event.event_type is WorkflowEventType.PHASE_STARTED:
         return "running"
+    if event.event_type is WorkflowEventType.PHASE_SKIPPED:
+        return "done"
     if event.event_type is WorkflowEventType.PHASE_COMPLETED:
         return "done"
     if event.event_type is WorkflowEventType.PHASE_FAILED:

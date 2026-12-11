@@ -2,16 +2,16 @@
 
 ## Задача
 
-По результатам `VALIDATE_TEST_CASE`, `ANALYZE_EXECUTION`, TestDescription и доступным evidence сформируй diagnosis и выбери обоснованную категорию.
+По результатам `VALIDATE_TEST_CASE`, `ANALYZE_EXECUTION`, TestDescription (если он найден) и доступным evidence сформируй diagnosis и выбери обоснованную категорию.
 Причину устанавливай только если evidence связывают её с наблюдаемым отклонением и результатом прогона. Одной временной последовательности событий
 недостаточно.
 
 ## Вход
 
 Python Core передаёт подготовленные результаты предыдущих этапов, вычисленные Core `validation.status`/`coverage`, связанные сведения о missing
-information, пригодный TestDescription, найденные прямые импорты TestCase и прочие данные/evidence, разрешённые для анализа. Ref-ы заранее разрешены
-Python Core. Используй только предоставленное содержимое; не обращайся к файлам, refs, MCP или новым источникам. Не пересчитывай и не заменяй
-`validation.status`/`coverage`.
+information, TestDescription, если он найден, прямые импорты TestCase и прочие данные/evidence, разрешённые для анализа. При отсутствии TestDescription
+валидация имеет статус `NOT_PERFORMED`; не трактуй пропуск как доказательство дефекта. Ref-ы заранее разрешены Python Core. Используй только
+предоставленное содержимое; не обращайся к файлам, refs, MCP или новым источникам. Не пересчитывай и не заменяй `validation.status`/`coverage`.
 
 ## Классификация
 
@@ -42,7 +42,8 @@ TestDescription как `TEST_SPECIFICATION_ISSUE`.
 ### Недостаточно evidence
 
 Для `UNKNOWN` поставь `rootCause: null`, `confirmedCauses: []`. Укажи конкретные недостающие данные в верхнеуровневом `missingInformation`.
-`alternativeHypotheses` может содержать только обоснованные неподтверждённые версии; иначе верни пустой массив.
+`alternativeHypotheses` может содержать только обоснованные неподтверждённые версии; иначе верни пустой массив. Если TestDescription отсутствует,
+не трактуй `validation.status = NOT_PERFORMED` как доказательство дефекта, причины или ожидаемого поведения.
 
 Для категорий, отличных от `MULTIPLE_ISSUES`, `confirmedCauses` всегда пуст.
 

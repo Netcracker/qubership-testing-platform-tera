@@ -17,20 +17,20 @@
   "progress": {
     "totalTests": 2,
     "completedTests": 1,
-    "currentTestId": "TC_003_v001_CreateCustomer",
-    "currentStepId": "step-203",
+    "currentTestId": null,
+    "currentStepId": null,
     "lastUpdatedAt": "2026-10-29T09:22:00Z"
   },
   "checkpoint": {
-    "checkpointId": "checkpoint-024",
+    "checkpointId": "checkpoint-024-input-waiting",
     "createdAt": "2026-10-29T09:22:00Z",
-    "activeTestCaseId": "TC_003_v001_CreateCustomer",
-    "activeStepId": "step-203",
+    "activeTestCaseId": null,
+    "activeStepId": null,
     "lastCompletedStepId": "step-202"
   },
   "orchestration": {
     "workflowId": "flow-001",
-    "planStatus": "ACTIVE",
+    "planStatus": "PAUSED",
     "updatedAt": "2026-10-29T09:22:00Z",
     "steps": [
       {
@@ -327,7 +327,7 @@
       },
       "workflow": {
         "workflowId": "flow-200",
-        "planStatus": "ACTIVE",
+        "planStatus": "PAUSED",
         "updatedAt": "2026-10-29T09:22:00Z",
         "steps": [
           {
@@ -490,7 +490,7 @@
       "progress": {
         "totalSteps": 6,
         "completedSteps": 2,
-        "currentStepId": "step-203",
+        "currentStepId": null,
         "lastUpdatedAt": "2026-10-29T09:22:00Z"
       },
       "runs": [
@@ -564,7 +564,7 @@
   "tasks": [],
   "resume": {
     "allowed": true,
-    "reason": "Ожидание обязательного TestDescription на шаге DESCRIPTION; после его получения тот же анализ продолжит подготовку, затем проверку и анализ теста.",
+    "reason": "Кейс ожидает обязательный TestDescription; остальные кейсы очереди проверяются до промежуточной публикации.",
     "resumeFromTestCaseId": "TC_003_v001_CreateCustomer",
     "resumeFromStepId": "step-203",
     "lastResumeAt": null,

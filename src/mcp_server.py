@@ -48,6 +48,7 @@ class _ActiveWorkflow:
     context_created: threading.Event = field(default_factory=threading.Event)
     analysis_id: str | None = None
     resume_from_step_id: str | None = None
+    resume_from_test_case_id: str | None = None
     startup_error: Exception | None = None
 
 
@@ -172,6 +173,8 @@ def _run_resume(
     analysis_id: str,
     reporter: WorkflowEventReporter,
     active_workflow: _ActiveWorkflow,
+    test_case_id: str | None = None,
+    test_description_source: str | None = None,
 ) -> dict[str, Any]:
     """Resume a workflow in the background and signal after resume is persisted."""
     try:
@@ -179,9 +182,19 @@ def _run_resume(
             event_reporter=reporter,
             cancel_event=active_workflow.cancel_event,
             cancellation_lock=active_workflow.cancellation_lock,
-            on_resume_started=lambda resumed_id, step_id: _mark_resume_started(active_workflow, resumed_id, step_id),
+            on_resume_started=lambda resumed_id, step_id, selected_test_id=None: _mark_resume_started(
+                active_workflow,
+                resumed_id,
+                step_id,
+                selected_test_id,
+            ),
         )
-        return runner.resume(analysis_id)
+        resume_options: dict[str, str] = {}
+        if test_case_id is not None:
+            resume_options["test_case_id"] = test_case_id
+        if test_description_source is not None:
+            resume_options["test_description_source"] = test_description_source
+        return runner.resume(analysis_id, **resume_options)
     except Exception as exc:
         with active_workflow.cancellation_lock:
             if not active_workflow.context_created.is_set():
@@ -196,11 +209,13 @@ def _mark_resume_started(
     active_workflow: _ActiveWorkflow,
     analysis_id: str,
     resume_from_step_id: str,
+    resume_from_test_case_id: str | None = None,
 ) -> None:
     """Register the resumed workflow after Core persists its IN_PROGRESS state."""
     with active_workflow.cancellation_lock:
         active_workflow.analysis_id = analysis_id
         active_workflow.resume_from_step_id = resume_from_step_id
+        active_workflow.resume_from_test_case_id = resume_from_test_case_id
         _register_active_workflow(analysis_id, active_workflow)
     active_workflow.context_created.set()
 
@@ -436,7 +451,12 @@ async def start(summary_source: str, ctx: Context) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def resume(analysis_id: str, ctx: Context) -> dict[str, Any]:
+async def resume(
+    analysis_id: str,
+    ctx: Context,
+    test_case_id: str | None = None,
+    test_description_source: str | None = None,
+) -> dict[str, Any]:
     """Resume in the background and return after its checkpoint is persisted."""
     with _ACTIVE_WORKFLOWS_LOCK:
         current_status = _analysis_status_response(analysis_id)
@@ -474,6 +494,8 @@ async def resume(analysis_id: str, ctx: Context) -> dict[str, Any]:
             analysis_id,
             reporter,
             active_workflow,
+            test_case_id,
+            test_description_source,
         )
     )
     _track_background_workflow(workflow_task)
@@ -505,13 +527,16 @@ async def resume(analysis_id: str, ctx: Context) -> dict[str, Any]:
     status_response = _analysis_status_response(analysis_id)
     if not status_response.get("ok"):
         return status_response
-    return {
+    response = {
         "ok": True,
         "analysisId": analysis_id,
         "status": status_response["status"],
         "resumed": True,
         "resumeFromStepId": active_workflow.resume_from_step_id,
     }
+    if active_workflow.resume_from_test_case_id is not None:
+        response["testCaseId"] = active_workflow.resume_from_test_case_id
+    return response
 
 
 @mcp.tool()

@@ -85,6 +85,14 @@ class Config:
             raise ValueError("CLOUD_ENABLE must be set to a YAML boolean.")
         return value
 
+    def continue_if_test_description_not_found(self) -> bool:
+        """Return whether analysis can continue without a TestDescription."""
+        workflow = self.section("workflow")
+        value = workflow.get("continue_if_test_description_not_found", False)
+        if not isinstance(value, bool):
+            raise ValueError("workflow.continue_if_test_description_not_found must be a YAML boolean.")
+        return value
+
     def path_list(self, key: str) -> list[str]:
         """Return a validated path list, accepting legacy lowercase keys."""
         value = self.get(key, self.get(key.lower()))

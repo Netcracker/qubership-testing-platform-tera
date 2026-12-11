@@ -364,6 +364,54 @@ test("keeps test phases completed after REPORT finishes", async (t) => {
   ])
 })
 
+test("projects SKIPPED description and validation steps while treating PREPARE as complete", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const skipped = testState("skipped-description-test", "COMPLETED", [
+    step("TEST_RUN", "COMPLETED", "step-0001-test_run"),
+    step("TEST_CASE", "COMPLETED", "step-0001-test_case"),
+    step("DESCRIPTION", "SKIPPED", "step-0001-description"),
+    step("VALIDATE_TEST_CASE", "SKIPPED", "step-0001-validate_test_case"),
+    step("ANALYZE_EXECUTION", "COMPLETED", "step-0001-analyze_execution"),
+    step("CLASSIFY_FAILURE", "COMPLETED", "step-0001-classify_failure"),
+  ])
+  const value = state(LEGACY_ID, [skipped], {
+    status: "COMPLETED",
+    queue: { order: ["skipped-description-test"], currentIndex: 1 },
+    progress: {
+      totalTests: 1,
+      completedTests: 1,
+      currentTestId: "skipped-description-test",
+      currentStepId: null,
+    },
+    checkpoint: {
+      checkpointId: "checkpoint-skipped",
+      activeTestCaseId: "skipped-description-test",
+      activeStepId: null,
+      lastCompletedStepId: "step-publish",
+    },
+    orchestration: {
+      steps: [
+        step("PREPARE_SUMMARY", "COMPLETED", "step-prepare-summary"),
+        step("PROCESS_TESTS", "COMPLETED", "step-process-tests"),
+        step("PUBLISH", "COMPLETED", "step-publish"),
+      ],
+    },
+  })
+  await writeState(path.join(root, LEGACY_ID), value)
+
+  const [reference] = await listAnalyses(root)
+  const view = await readAnalysisSnapshot(root, reference)
+  assert.ok(view)
+  assert.equal(view.phases[0].status, "COMPLETED")
+  assert.deepEqual(view.phases[0].substeps?.map(({ status }) => status), [
+    "COMPLETED",
+    "COMPLETED",
+    "SKIPPED",
+  ])
+  assert.equal(view.phases.find(({ phase }) => phase === "VALIDATE_TEST_CASE")?.status, "SKIPPED")
+})
+
 test("uses the checkpoint phase when currentStepId is absent after a failed step", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
   t.after(() => rm(root, { recursive: true, force: true }))

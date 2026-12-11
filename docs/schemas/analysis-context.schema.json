@@ -40,7 +40,7 @@
     "status": {
       "type": "string",
       "enum": ["PENDING", "IN_PROGRESS", "PARTIAL", "WAITING_FOR_DATA", "INSUFFICIENT_DATA", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"],
-      "description": "Целевой lifecycle status анализа набора (D2 §14.1). COMPLETED означает, что обработка очереди завершена, и допускает отдельные tests[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного Self-check; per-test исход сам по себе не устанавливает root INSUFFICIENT_DATA. Возможность и точка resume определяются checkpoint и целостностью сохранённых данных независимо от lifecycle status; resume продолжает с первого незакоммиченного шага и не повторяет committed шаги. CANCELLED устанавливается только при кооперативной отмене активного IN_PROGRESS workflow; незавершённый вызов LLM ожидается, его ответ не фиксируется, committed шаги сохраняются. WAITING_FOR_DATA используется при ожидании пригодного TestDescription; root status и шаг DESCRIPTION ожидают данные, а тот же analysisId продолжается после получения источника (DEC-048/049). Python Core вызывает LLM непосредственно внутри workflow; WAITING_FOR_LLM относится только к legacy handoff и не является целевым состоянием."
+      "description": "Целевой lifecycle status анализа набора (D2 §14.1). COMPLETED означает завершение очереди и допускает per-test INSUFFICIENT_DATA. WAITING_FOR_DATA означает, что один или несколько кейсов ожидают обязательный вход; после проверки всех кейсов очереди публикуются завершённые и уже начатые. PARTIAL означает, что после прохода очереди остались кейсы с изолированной ошибкой обработки; они могут быть возобновлены адресно. Ошибка обработки одного кейса не останавливает последующие кейсы, но ошибки checkpoint, manifest, snapshots и сохранения состояния фатальны. Resume по testCaseId обрабатывает только выбранный кейс с первого незакоммиченного шага; прочие кейсы остаются без изменений. CANCELLED устанавливается только при кооперативной отмене активного workflow. WAITING_FOR_LLM относится только к legacy handoff и не является целевым состоянием."
     },
     "createdAt": { "type": "string", "format": "date-time" },
     "updatedAt": { "type": "string", "format": "date-time" },
@@ -282,7 +282,7 @@
     "resume": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Условия и состояние возобновления (DEC-035). Resume продолжает с первого незакоммиченного шага после последнего успешно завершённого. Решение основывается на checkpoint и целостности сохранённых state, snapshots и результатов шагов, независимо от lifecycle status. Перед повторным использованием Core валидирует snapshots и файлы committed шагов; при несоответствии resume прекращается.",
+      "description": "Условия и состояние возобновления (DEC-035). Обычный resume продолжает с первого незакоммиченного шага; адресный resume по testCaseId обрабатывает только выбранный кейс. Решение основывается на checkpoint и целостности сохранённых state, snapshots и результатов шагов. Перед повторным использованием Core валидирует snapshots и файлы committed шагов; при несоответствии resume прекращается. После успешного адресного resume PUBLISH и REPORT строятся заново по итогам обработки выбранного кейса и сохранённым committed результатам.",
       "required": ["allowed", "reason", "resumeFromTestCaseId", "resumeFromStepId", "lastResumeAt", "invalidatedSteps"],
       "properties": {
         "allowed": { "type": "boolean" },
@@ -346,7 +346,7 @@
         "analysisStatus": {
           "type": "string",
           "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "INSUFFICIENT_DATA", "FAILED"],
-          "description": "Статус анализа конкретного теста (DEC-037, Q-C)."
+          "description": "Статус анализа конкретного теста (DEC-037, Q-C); FAILED обозначает изолированную техническую ошибку обработки кейса, а не диагноз."
         },
         "validation": {
           "type": "object",

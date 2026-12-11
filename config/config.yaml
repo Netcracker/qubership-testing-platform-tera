@@ -10,6 +10,9 @@ cloud_enable: false
 test_case_path: ["TestGeneration\\tests\\TestScenario"]
 test_design_path: ["TestGeneration\\tests\\TestDesign"]
 
+workflow:
+  continue_if_test_description_not_found: false
+  
 log:
   enable: true
   level: DEBUG
