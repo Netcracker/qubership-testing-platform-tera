@@ -208,6 +208,36 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertEqual(found.content, b"description")
         self.assertIsNone(missing)
 
+    def test_gitlab_description_locator_is_resolved_when_summary_is_local(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        locator = (
+            "https://git.example.test/group/project/-/blob/master/"
+            "TestGeneration/tests/TestDesign/case-test-description.md"
+        )
+        downloaded: list[str] = []
+        resolver._download_repository_file = lambda path: downloaded.append(path) or b"description"  # type: ignore[method-assign]
+        test_case = InputFile("TestGeneration/tests/TestScenario/case.spec.ts", b"case")
+
+        found = resolver.resolve_test_description(
+            test_case,
+            {"testDescription": {"path": locator}},
+            {"_tera_summary_source": "C:/data/summary.json"},
+        )
+
+        self.assertEqual(downloaded, ["TestGeneration/tests/TestDesign/case-test-description.md"])
+        self.assertEqual(found.content, b"description")
+
+    def test_explicit_description_url_rejects_unconfigured_host(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        test_case = InputFile("case.spec.ts", b"case")
+
+        with self.assertRaisesRegex(TestInputResolutionError, "configured GitLab host"):
+            resolver.resolve_test_description(
+                test_case,
+                {"testDescription": "https://other.example/case.md"},
+                {"_tera_summary_source": "local-summary.json"},
+            )
+
     def test_missing_explicit_test_description_does_not_fall_back_to_search(
         self,
     ) -> None:

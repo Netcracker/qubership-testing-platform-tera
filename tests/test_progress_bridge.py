@@ -130,6 +130,26 @@ class ProgressBridgeReporterTests(unittest.TestCase):
         self.assertEqual(report["status"], "error")
         self.assertEqual(report["title"], "Формирование Markdown-отчёта")
 
+    def test_skipped_phase_is_projected_as_completed_progress(self) -> None:
+        self.reporter.report(
+            WorkflowEvent(
+                WorkflowEventType.PHASE_SKIPPED,
+                "DESCRIPTION отсутствует.",
+                phase="DESCRIPTION",
+                analysis_id=self.analysis_id,
+                test_case_id="test/A",
+            )
+        )
+
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        phase = next(
+            entry
+            for entry in state["entries"].values()
+            if entry.get("title") == "Загрузка TestDescription"
+        )
+        self.assertEqual(phase["status"], "done")
+        self.assertEqual(phase["progress"], 1.0)
+
     def test_updates_preserve_unrelated_sessions_and_entries(self) -> None:
         self.state_path.write_text(
             json.dumps(

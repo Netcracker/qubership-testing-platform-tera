@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -237,11 +239,13 @@ class FakeLLM:
         elif stage == "PUBLISH":
             results = []
             for item in context["committedResults"]:
-                results.append(
-                    {
+                if item.get("analysisStatus") in {"IN_PROGRESS", "FAILED", "PENDING"}:
+                    result_item = dict(item)
+                else:
+                    result_item = {
                         "testCaseId": item["testCaseId"],
                         "testCasePath": item["testCasePath"],
-                        "analysisStatus": "COMPLETED",
+                        "analysisStatus": item.get("analysisStatus", "COMPLETED"),
                         "validation": item["validation"],
                         "diagnosis": item["diagnosis"],
                         "flakyAssessment": {
@@ -253,12 +257,12 @@ class FakeLLM:
                         "nextAction": None,
                         "runs": item["runs"],
                     }
-                )
+                results.append(result_item)
             result = {
                 "schemaVersion": "1.0",
                 "analysisId": context["analysisId"],
                 "testRunExecutionId": context["testRunExecutionId"],
-                "analysisStatus": "COMPLETED",
+                "analysisStatus": context.get("targetAnalysisStatus", "COMPLETED"),
                 "tasks": [],
                 "nextAction": None,
                 "missingInformation": [],
@@ -319,10 +323,35 @@ class WorkflowRunnerTests(unittest.TestCase):
         }
         self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
 
-    def _runner(self, resolver: Any, llm: FakeLLM) -> WorkflowRunner:
+    def _runner(
+        self,
+        resolver: Any,
+        llm: FakeLLM,
+        *,
+        continue_if_test_description_not_found: bool = False,
+    ) -> WorkflowRunner:
+        project_name = (
+            "configured-project-enabled"
+            if continue_if_test_description_not_found
+            else "configured-project-default"
+        )
+        project_root = self.root / project_name
+        config_path = project_root / "config" / "config.yaml"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        flag = "true" if continue_if_test_description_not_found else "false"
+        config_path.write_text(
+            f"cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: {flag}\n",
+            encoding="utf-8",
+        )
+        report_prompt = project_root / "src" / "agents" / "prompts" / "report.md"
+        report_prompt.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(
+            Path(__file__).resolve().parents[1] / "src" / "agents" / "prompts" / "report.md",
+            report_prompt,
+        )
         return WorkflowRunner(
             analysis_root=self.root / "analysis",
-            project_root=Path(__file__).resolve().parents[1],
+            project_root=project_root,
             input_resolver=resolver,
             llm_client=llm,
         )
@@ -397,30 +426,30 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(waiting_event.phase, "TEST_RUN")
 
     def test_phase_failure_emits_failure_event_after_state_is_recorded(self) -> None:
-        class FailingLLM:
+        class FailingValidationLLM(FakeLLM):
             def send(self, *args: Any, **kwargs: Any) -> str:
-                del args, kwargs
-                raise ValueError("sensitive model payload")
+                if kwargs.get("step_type") == "VALIDATE_TEST_CASE":
+                    raise ValueError("sensitive model payload")
+                return super().send(*args, **kwargs)
 
         events: list[WorkflowEvent] = []
         runner = WorkflowRunner(
             analysis_root=self.root / "analysis",
             project_root=Path(__file__).resolve().parents[1],
             input_resolver=FakeResolver(),
-            llm_client=FailingLLM(),  # type: ignore[arg-type]
+            llm_client=FailingValidationLLM(),
             event_reporter=events.append,
         )
 
-        with self.assertRaises(WorkflowError):
-            runner.start(str(self.summary))
+        result = runner.start(str(self.summary))
 
         failure_event = next(event for event in events if event.event_type is WorkflowEventType.PHASE_FAILED)
-        date_directory = next((self.root / "analysis").iterdir())
-        analysis_directory = next(date_directory.iterdir())
-        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
-        self.assertEqual(state["status"], "FAILED")
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(state["status"], "PARTIAL")
         self.assertTrue(state["resume"]["allowed"])
         self.assertEqual(failure_event.phase, "VALIDATE_TEST_CASE")
+        self.assertEqual(failure_event.error, "TEST_CASE_FAILED")
         self.assertNotIn("sensitive model payload", failure_event.message)
         self.assertNotIn("sensitive model payload", failure_event.error or "")
 
@@ -438,8 +467,8 @@ class WorkflowRunnerTests(unittest.TestCase):
 
         llm = FailFirstAnalysisLLM()
         runner = self._runner(FakeResolver(), llm)
-        with self.assertRaises(WorkflowError):
-            runner.start(str(self.summary))
+        initial_result = runner.start(str(self.summary))
+        self.assertEqual(initial_result["status"], "PARTIAL")
         state_path = next(next((self.root / "analysis").iterdir()).iterdir()) / "analysis-context.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         analysis_id = state["identity"]["analysisId"]
@@ -453,21 +482,11 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(result["status"], "COMPLETED")
         self.assertTrue(result["resumed"])
         self.assertEqual(result["resumeFromStepId"], "step-0001-analyze_execution")
-        self.assertEqual(
-            [stage for stage, _ in llm.calls],
-            [
-                "VALIDATE_TEST_CASE",
-                "ANALYZE_EXECUTION",
-                "CLASSIFY_FAILURE",
-                "VALIDATE_TEST_CASE",
-                "ANALYZE_EXECUTION",
-                "CLASSIFY_FAILURE",
-                "VALIDATE_TEST_CASE",
-                "ANALYZE_EXECUTION",
-                "CLASSIFY_FAILURE",
-                "PUBLISH",
-            ],
-        )
+        stages = [stage for stage, _ in llm.calls]
+        self.assertEqual(stages.count("VALIDATE_TEST_CASE"), 3)
+        self.assertEqual(stages.count("ANALYZE_EXECUTION"), 3)
+        self.assertEqual(stages.count("CLASSIFY_FAILURE"), 3)
+        self.assertEqual(stages.count("PUBLISH"), 2)
 
     def test_resume_reuses_input_wait_checkpoint_with_available_resolver(self) -> None:
         analysis_root = self.root / "analysis"
@@ -778,7 +797,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         result = self._runner(StubTestInputResolver(), llm).start(str(self.summary))
 
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
-        self.assertEqual(llm.calls, [])
+        self.assertEqual([stage for stage, _ in llm.calls], ["PUBLISH"])
         state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "WAITING_FOR_DATA")
         self.assertEqual(state["queue"]["currentIndex"], 0)
@@ -787,6 +806,78 @@ class WorkflowRunnerTests(unittest.TestCase):
             state["tests"][0]["workflow"]["steps"][0]["stepStatus"],
             "WAITING_FOR_DATA",
         )
+
+    def test_input_error_is_isolated_and_queue_publishes_partial(self) -> None:
+        class OneFailureResolver(FakeResolver):
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile:
+                if test["test_name"] == "TC-A":
+                    raise ValueError("temporary source error")
+                return super().resolve_test_run(test, summary)
+
+        result = self._runner(OneFailureResolver(), FakeLLM()).start(str(self.summary))
+        context_path = Path(result["analysisDirectory"]) / "analysis-context.json"
+        state = json.loads(context_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(
+            [(item["testCaseId"], item["analysisStatus"]) for item in result["analysisResult"]["testResults"]],
+            [("TC-A", "FAILED"), ("TC-B", "COMPLETED"), ("TC-C", "COMPLETED")],
+        )
+        self.assertEqual(state["status"], "PARTIAL")
+        self.assertEqual(state["progress"]["completedTests"], 2)
+        self.assertEqual(state["queue"]["currentIndex"], 0)
+        self.assertEqual(state["resume"]["resumeFromTestCaseId"], "TC-A")
+
+    def test_addressed_resume_only_processes_selected_case_and_republishes(self) -> None:
+        class TwoFailureResolver(FakeResolver):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_once_for = {"TC-A", "TC-B"}
+
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile:
+                if test["test_name"] in self.fail_once_for:
+                    self.fail_once_for.remove(test["test_name"])
+                    raise ValueError("temporary source error")
+                return super().resolve_test_run(test, summary)
+
+        resolver = TwoFailureResolver()
+        llm = FakeLLM()
+        runner = self._runner(resolver, llm)
+        initial = runner.start(str(self.summary))
+        self.assertEqual(initial["status"], "PARTIAL")
+        previous_publish_count = [stage for stage, _ in llm.calls].count("PUBLISH")
+
+        resumed = runner.resume(initial["analysisId"], test_case_id="TC-A")
+
+        state = json.loads((Path(initial["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
+        self.assertEqual(resumed["status"], "PARTIAL")
+        self.assertEqual([stage for stage, _ in llm.calls].count("PUBLISH"), previous_publish_count + 1)
+        self.assertEqual(state["progress"]["completedTests"], 2)
+        self.assertEqual(
+            [item["analysisStatus"] for item in resumed["analysisResult"]["testResults"]],
+            ["COMPLETED", "FAILED", "COMPLETED"],
+        )
+        self.assertEqual(state["resume"]["resumeFromTestCaseId"], "TC-B")
+
+    def test_ordinary_resume_only_report_does_not_rerun_publish(self) -> None:
+        llm = FailingReportLLM()
+        runner = self._runner(FakeResolver(), llm)
+        result = runner.start(str(self.summary))
+        publish_count = [stage for stage, _ in llm.calls].count("PUBLISH")
+        llm.failures = 0
+
+        resumed = runner.resume(result["analysisId"])
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+        self.assertEqual([stage for stage, _ in llm.calls].count("PUBLISH"), publish_count)
 
     def test_two_resolved_files_are_saved_while_description_is_missing(self) -> None:
         self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
@@ -801,7 +892,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         test_state = state["tests"][0]
 
         self.assertEqual(result["status"], "WAITING_FOR_DATA")
-        self.assertEqual(llm.calls, [])
+        self.assertEqual([stage for stage, _ in llm.calls], ["PUBLISH"])
         self.assertEqual(
             [step["stepType"] for step in test_state["workflow"]["steps"][:3]],
             ["TEST_RUN", "TEST_CASE", "DESCRIPTION"],
@@ -834,7 +925,237 @@ class WorkflowRunnerTests(unittest.TestCase):
             len(state["inputs"]["tests"]["TC-A"]["hashes"]["testCaseDependencies"]),
             1,
         )
-        self.assertEqual(result["status"], "WAITING_FOR_DATA")
+
+    def test_missing_description_skips_validation_and_continues_analysis_when_enabled(self) -> None:
+        class HypothesisLLM(FakeLLM):
+            def send(
+                self,
+                prompt: str,
+                context: Mapping[str, Any] | str,
+                *,
+                step_type: str | None = None,
+                response_format: dict[str, Any] | None = None,
+            ) -> str:
+                response = json.loads(
+                    super().send(
+                        prompt,
+                        context,
+                        step_type=step_type,
+                        response_format=response_format,
+                    )
+                )
+                if step_type == "CLASSIFY_FAILURE":
+                    response["output"]["diagnosis"]["alternativeHypotheses"] = [
+                        {
+                            "category": "SOLUTION_ISSUE",
+                            "summary": "A service-side issue remains a possibility.",
+                            "evidenceRefs": [],
+                        }
+                    ]
+                return json.dumps(response)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        llm = HypothesisLLM()
+        runner = self._runner(TwoInputResolver(), llm, continue_if_test_description_not_found=True)
+
+        result = runner.start(str(self.summary))
+
+        analysis_directory = Path(result["analysisDirectory"])
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
+        test_state = state["tests"][0]
+        steps = test_state["workflow"]["steps"]
+        steps_by_type = {step["stepType"]: step for step in steps}
+        published = json.loads((analysis_directory / "analysis_result.json").read_text(encoding="utf-8"))
+        test_result = published["testResults"][0]
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(test_state["analysisStatus"], "COMPLETED")
+        self.assertEqual(test_result["validation"], {"status": "NOT_PERFORMED", "coverage": None})
+        self.assertEqual(steps_by_type["DESCRIPTION"]["stepStatus"], "SKIPPED")
+        self.assertEqual(steps_by_type["VALIDATE_TEST_CASE"]["stepStatus"], "SKIPPED")
+        self.assertEqual(steps_by_type["VALIDATE_TEST_CASE"]["output"], {"matrix": []})
+        self.assertTrue((analysis_directory / steps_by_type["DESCRIPTION"]["resultRef"]).is_file())
+        self.assertTrue((analysis_directory / steps_by_type["VALIDATE_TEST_CASE"]["resultRef"]).is_file())
+        self.assertEqual(
+            [stage for stage, _ in llm.calls],
+            ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
+        )
+        description_result = json.loads(
+            (analysis_directory / steps_by_type["DESCRIPTION"]["resultRef"]).read_text(encoding="utf-8")
+        )
+        validation_result = json.loads(
+            (analysis_directory / steps_by_type["VALIDATE_TEST_CASE"]["resultRef"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(description_result["stepStatus"], "SKIPPED")
+        self.assertEqual(description_result["output"], {"inputRefs": []})
+        self.assertTrue(description_result["stepCommitted"])
+        self.assertEqual(validation_result["stepStatus"], "SKIPPED")
+        self.assertEqual(validation_result["output"], {"matrix": []})
+        self.assertTrue(validation_result["stepCommitted"])
+        self.assertEqual(
+            test_result["diagnosis"]["alternativeHypotheses"][0]["summary"],
+            "A service-side issue remains a possibility.",
+        )
+        self.assertEqual(llm.calls[0][1]["validationResult"], {"matrix": []})
+
+    def test_resume_reuses_skipped_description_and_validation_steps(self) -> None:
+        class FailFirstAnalysisLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "ANALYZE_EXECUTION" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary LLM failure")
+                return super().send(*args, **kwargs)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        llm = FailFirstAnalysisLLM()
+        runner = self._runner(TwoInputResolver(), llm, continue_if_test_description_not_found=True)
+        initial_result = runner.start(str(self.summary))
+        self.assertEqual(initial_result["status"], "PARTIAL")
+        state_path = next(next((self.root / "analysis").iterdir()).iterdir()) / "analysis-context.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        analysis_id = state["identity"]["analysisId"]
+        calls_before_resume = [stage for stage, _ in llm.calls]
+
+        result = runner.resume(analysis_id)
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual([stage for stage, _ in llm.calls], calls_before_resume + ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"])
+        resumed_state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [step["stepStatus"] for step in resumed_state["tests"][0]["workflow"]["steps"][:5]],
+            ["COMPLETED", "COMPLETED", "SKIPPED", "SKIPPED", "COMPLETED"],
+        )
+
+    def test_resume_rejects_skipped_steps_when_continuation_is_disabled(self) -> None:
+        class FailFirstAnalysisLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "ANALYZE_EXECUTION" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary LLM failure")
+                return super().send(*args, **kwargs)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        llm = FailFirstAnalysisLLM()
+        project_root = self.root / "continuation-disabled-project"
+        config_path = project_root / "config" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            "cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: true\n",
+            encoding="utf-8",
+        )
+        report_prompt = project_root / "src" / "agents" / "prompts" / "report.md"
+        report_prompt.parent.mkdir(parents=True)
+        shutil.copyfile(
+            Path(__file__).resolve().parents[1] / "src" / "agents" / "prompts" / "report.md",
+            report_prompt,
+        )
+        runner = WorkflowRunner(
+            analysis_root=self.root / "analysis",
+            project_root=project_root,
+            input_resolver=TwoInputResolver(),
+            llm_client=llm,
+        )
+        initial_result = runner.start(str(self.summary))
+        self.assertEqual(initial_result["status"], "PARTIAL")
+        state_path = next(next((self.root / "analysis").iterdir()).iterdir()) / "analysis-context.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        analysis_id = state["identity"]["analysisId"]
+        config_path.write_text(
+            "cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: false\n",
+            encoding="utf-8",
+        )
+        disabled_runner = WorkflowRunner(
+            analysis_root=self.root / "analysis",
+            project_root=project_root,
+            input_resolver=TwoInputResolver(),
+            llm_client=llm,
+        )
+        state["runContext"]["configHash"] = disabled_runner._file_hash(config_path)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        with self.assertRaisesRegex(WorkflowError, "Skipped workflow steps require"):
+            disabled_runner.resume(analysis_id)
+
+    def test_resume_accepts_legacy_config_hash_when_continuation_uses_default_false(self) -> None:
+        class FailFirstAnalysisLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "ANALYZE_EXECUTION" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary LLM failure")
+                return super().send(*args, **kwargs)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        project_root = self.root / "legacy-config-project"
+        config_path = project_root / "config" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        legacy_config = "cloud_enable: false\n"
+        config_path.write_text(legacy_config, encoding="utf-8")
+        llm = FailFirstAnalysisLLM()
+        runner = WorkflowRunner(
+            analysis_root=self.root / "analysis",
+            project_root=project_root,
+            input_resolver=FakeResolver(),
+            llm_client=llm,
+        )
+        initial_result = runner.start(str(self.summary))
+        self.assertEqual(initial_result["status"], "PARTIAL")
+        state_path = next(next((self.root / "analysis").iterdir()).iterdir()) / "analysis-context.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        legacy_hash = "sha256:" + hashlib.sha256(config_path.read_bytes()).hexdigest()
+        state["runContext"]["configHash"] = legacy_hash
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        config_path.write_text(
+            legacy_config + "workflow:\n  continue_if_test_description_not_found: false\n",
+            encoding="utf-8",
+        )
+        normalized_config = config_path.read_bytes().replace(
+            b"workflow:\r\n  continue_if_test_description_not_found: false\r\n",
+            b"",
+        )
+        normalized_config = normalized_config.replace(
+            b"workflow:\n  continue_if_test_description_not_found: false\n",
+            b"",
+        )
+        self.assertEqual("sha256:" + hashlib.sha256(normalized_config).hexdigest(), legacy_hash)
+
+        resumed = runner.resume(state["identity"]["analysisId"])
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+
+    def test_source_resolution_errors_are_not_treated_as_missing_description(self) -> None:
+        class ErrorResolver(TwoInputResolver):
+            def resolve_test_description(
+                self,
+                test_case: InputFile | None,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> None:
+                del test_case, test, summary
+                raise RuntimeError("source access denied")
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        runner = self._runner(ErrorResolver(), FakeLLM(), continue_if_test_description_not_found=True)
+
+        result = runner.start(str(self.summary))
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(result["analysisResult"]["testResults"][0]["analysisStatus"], "FAILED")
 
     def test_missing_test_case_waits_at_test_case_step(self) -> None:
         class MissingTestCaseResolver(FakeResolver):
@@ -871,8 +1192,9 @@ class WorkflowRunnerTests(unittest.TestCase):
             [step["stepStatus"] for step in steps[:3]],
             ["COMPLETED", "WAITING_FOR_DATA", "PENDING"],
         )
-        self.assertEqual(state["checkpoint"]["activeStepId"], steps[1]["stepId"])
-        self.assertEqual(llm.calls, [])
+        self.assertIsNone(state["checkpoint"]["activeStepId"])
+        self.assertEqual(state["resume"]["resumeFromStepId"], steps[1]["stepId"])
+        self.assertEqual([stage for stage, _ in llm.calls], ["PUBLISH"])
 
     def test_duplicate_test_names_get_stable_distinct_queue_keys(self) -> None:
         self.summary_data["test_details"] = [

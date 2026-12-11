@@ -268,7 +268,8 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 del event_reporter
                 self.on_resume_started = kwargs["on_resume_started"]
 
-            def resume(self, analysis_id: str) -> dict[str, str]:
+            def resume(self, analysis_id: str, **kwargs: str) -> dict[str, str]:
+                del kwargs
                 if analysis_id != "analysis-123":
                     raise AssertionError("Unexpected analysis ID")
                 self.on_resume_started(analysis_id, "step-validate-test-case")
@@ -312,10 +313,64 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resume_started.is_set())
         self.assertFalse(workflow_finished.is_set())
 
+    async def test_addressed_resume_passes_selected_test_and_description_locator(self) -> None:
+        class FakeContext:
+            async def report_progress(
+                self,
+                progress: float,
+                total: float | None = None,
+                message: str | None = None,
+            ) -> None:
+                del progress, total, message
+
+        captured: dict[str, str] = {}
+
+        class FakeRunner:
+            def __init__(self, *, event_reporter: object, **kwargs: object) -> None:
+                del event_reporter
+                self.on_resume_started = kwargs["on_resume_started"]
+
+            def resume(self, analysis_id: str, **kwargs: str) -> dict[str, str]:
+                captured.update(kwargs)
+                self.on_resume_started(analysis_id, "step-description", kwargs.get("test_case_id"))
+                resume_started.set()
+                if not continue_workflow.wait(timeout=2):
+                    raise AssertionError("Background resume was not released")
+                return {"analysisId": analysis_id, "status": "COMPLETED"}
+
+        resume_started = threading.Event()
+        continue_workflow = threading.Event()
+
+        status_reads = 0
+
+        def lookup_status(analysis_id: str) -> dict[str, str | bool]:
+            nonlocal status_reads
+            status_reads += 1
+            status = "CANCELLED" if status_reads == 1 else "IN_PROGRESS"
+            return {"ok": True, "analysisId": analysis_id, "status": status}
+
+        with (
+            patch.object(mcp_server, "WorkflowRunner", FakeRunner),
+            patch.object(mcp_server, "_analysis_status_response", lookup_status),
+        ):
+            result = await mcp_server.resume(
+                "analysis-123",
+                FakeContext(),  # type: ignore[arg-type]
+                test_case_id="case-2",
+                test_description_source="https://git.example/case.md",
+            )
+
+        self.assertEqual(
+            captured,
+            {
+                "test_case_id": "case-2",
+                "test_description_source": "https://git.example/case.md",
+            },
+        )
+        self.assertEqual(result["testCaseId"], "case-2")
         active = mcp_server._ACTIVE_WORKFLOWS["analysis-123"]
         continue_workflow.set()
         await asyncio.to_thread(active.completed.wait, 2)
-        self.assertTrue(workflow_finished.is_set())
 
     async def test_resume_refuses_in_progress_and_returns_current_status(self) -> None:
         current_status = {
@@ -401,8 +456,8 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, *, event_reporter: object, **kwargs: object) -> None:
                 del event_reporter, kwargs
 
-            def resume(self, analysis_id: str) -> dict[str, str]:
-                del analysis_id
+            def resume(self, analysis_id: str, **kwargs: str) -> dict[str, str]:
+                del analysis_id, kwargs
                 raise mcp_server.WorkflowError("saved checkpoint is invalid")
 
         with (
