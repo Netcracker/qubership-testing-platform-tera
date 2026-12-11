@@ -1,0 +1,47 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  "instructions": [
+      "AGENTS.md",
+      "instructions/AGENTS.md",
+      "instructions/python.md",
+      "instructions/coding-standards.md",
+      "instructions/testing.md",
+      "instructions/security.md",
+      "instructions/workflow.md"
+  ],
+  "permission": {},
+  "plugins": [
+    "./.opencode/plugins/tera-monitor"
+  ],
+  "watcher": {
+    "ignore": [
+      "node_modules/**", "vendor/**",
+      "dist/**", "build/**", "out/**", "coverage/**",
+      ".git/**", "logs/**", "tmp/**", "temp/**", ".cache/**",
+      ".vscode/**", ".idea/**", ".taskmaster/tasks/**"
+    ]
+  },
+  "mcp": {
+    "servers": {
+      "TERA": {
+        "type": "local",
+        "disabled": false,
+        "protocol": "legacy",
+        "command": [
+          "{file:~/.config/opencode/tera-python.txt}",
+          "-m",
+          "src.mcp_server"
+        ],
+         "cwd": ".",
+        "environment": {
+          "PYTHONPATH": ".",
+           "GITLAB_TOKEN": "{env:GITLAB_TOKEN}",
+           "S3_ACCESS_KEY": "{env:S3_ACCESS_KEY}",
+           "S3_SECRET_KEY": "{env:S3_SECRET_KEY}",
+           "LLM_API_KEY": "{env:LLM_API_KEY}"
+        }
+      }
+    }
+  }
+}

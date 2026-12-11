@@ -1,0 +1,27 @@
+{
+  "taskId": "b13d837c84d03650",
+  "taskType": "AUTOTEST_FIX",
+  "context": {
+    "testCaseId": "TC_002_v001_CreateRca",
+    "testRunExecutionId": "exec-123"
+  },
+  "status": "COMPLETED",
+  "result": {
+    "status": "SUCCESS",
+    "summary": "Fixed incorrect HTTP status assertion.",
+    "changes": [
+      {
+        "type": "FILE_MODIFIED",
+        "description": "Updated expected HTTP status code in CustomerOnboardingWorkflow.createRca."
+      }
+    ],
+    "pullRequestUrl": "https://git.example.com/PROD.ATP/projects.atp/exampleproject/exampleproject-tests/-/merge_requests/456",
+    "validation": {
+      "status": "PASSED",
+      "testRunReportUrl": "https://atp3-results-exampleproject.atp3prod.managed.example.cloud/Report/RT-QA15/2026-11-24/10-30-00/allure-report/data/test-cases/e30e846b-5192-48da-b60d-5e4df3a35d32.json",
+      "checkedAt": "2026-11-24T10:30:00Z",
+      "reason": null
+    }
+  },
+  "timestamp": "2026-11-24T10:31:00Z"
+}

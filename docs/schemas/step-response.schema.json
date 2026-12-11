@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "step-response.schema.json",
+  "title": "TERA Step Response (Agent Layer → Python Core)",
+  "description": "Контракт файла steps/step-XXX.response.json: результат LLM-этапа, который Agent Layer возвращает Python Core. Создаёт Agent Layer; валидирует Python Core. Для PUBLISH output.analysisResult содержит весь объект будущего analysis_result.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stepId", "stepType", "output", "evidenceRefs", "missingInformation", "error"],
+  "properties": {
+    "stepId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Идентификатор передачи шага; Core принимает response только при совпадении с единственным активным ожидающим request и соответствующем stepType. Устаревшие и повторные ответы отклоняются логикой Core."
+    },
+    "stepType": {
+      "type": "string",
+      "enum": ["VALIDATE_TEST_CASE", "ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
+      "description": "Тип LLM-этапа."
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Структурированный результат соответствующего LLM-этапа; структура задаётся условно по stepType ниже."
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/\u0024defs/evidenceRef",
+        "description": "Структурированный evidence ref по REV-012; внутренний sourceRef является непрозрачной строкой, а location и sourceHash ограничиваются evidence-ref.schema.json."
+      },
+      "description": "Структурированные ссылки на evidence (REV-012)."
+    },
+    "missingInformation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["item"],
+        "properties": {
+          "item": { "type": "string", "minLength": 1 },
+          "reason": { "type": ["string", "null"] },
+          "required": {
+            "type": ["boolean", "null"],
+            "description": "Для пропущенного необязательного attachment: true, если он нужен для проверки обязательного требования; false, если не нужен; null, если обязательность неизвестна. Само значение не меняет статус валидации; он определяется достаточностью совокупных evidence (D1 §11)."
+          },
+          "correlationId": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "error": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "details": {}
+      }
+    }
+  },
+  "$defs": {
+    "evidenceRef": {
+      "$ref": "evidence-ref.schema.json"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "stepType": { "const": "VALIDATE_TEST_CASE" }, "error": { "type": "null" } },
+        "required": ["stepType", "error"]
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["matrix"],
+            "properties": { "matrix": { "$ref": "conformance-matrix.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "ANALYZE_EXECUTION" }, "error": { "type": "null" } },
+        "required": ["stepType", "error"]
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["analysis"],
+            "properties": { "analysis": { "$ref": "execution-analysis.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "CLASSIFY_FAILURE" }, "error": { "type": "null" } },
+        "required": ["stepType", "error"]
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["diagnosis"],
+            "properties": { "diagnosis": { "$ref": "failure-diagnosis.schema.json" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "stepType": { "const": "PUBLISH" }, "error": { "type": "null" } },
+        "required": ["stepType", "error"]
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["analysisResult"],
+            "properties": {
+              "analysisResult": { "$ref": "analysis-result.schema.json" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

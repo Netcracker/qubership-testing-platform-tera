@@ -1,0 +1,48 @@
+{
+  "stepId": "step-publish-001",
+  "stepType": "PUBLISH",
+  "testCaseId": null,
+  "inputRefs": [
+    "steps/step-103.json",
+    "steps/step-104.json",
+    "steps/step-105.json"
+  ],
+  "context": {
+    "analysisId": "analysis-789",
+    "testRunExecutionId": "exec-123",
+    "targetAnalysisStatus": "COMPLETED",
+    "committedResults": [
+      {
+        "testCaseId": "TC_002_v001_CreateRca",
+        "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+        "validation": { "status": "VALIDATED", "coverage": 0.8 },
+        "diagnosis": {
+          "failureCategory": "AUTO_TEST_ISSUE",
+          "rootCause": {
+            "summary": "The test does not assert the required HTTP status.",
+            "confidence": 0.87,
+            "status": "SUPPORTED"
+          },
+          "confirmedCauses": [],
+          "expectedBehavior": "The request returns HTTP 201.",
+          "actualBehavior": "The test does not verify the response status.",
+          "evidenceRefs": [
+            {
+              "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001",
+              "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+              "location": "json-pointer:/steps/11"
+            }
+          ],
+          "alternativeHypotheses": []
+        },
+        "runs": [
+          { "runId": "run-001", "status": "FAILED", "timestamp": "2026-11-02T13:39:59Z" }
+        ]
+      }
+    ],
+    "currentState": {
+      "tasks": [],
+      "missingInformation": []
+    }
+  }
+}

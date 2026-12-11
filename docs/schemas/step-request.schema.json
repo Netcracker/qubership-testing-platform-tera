@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "step-request.schema.json",
+  "title": "TERA Step Request (Python Core → Agent Layer)",
+  "description": "Контракт файла steps/step-XXX.request.json: входные данные LLM-этапа, которые Python Core передаёт Agent Layer. Создаёт Python Core; читает Agent Layer. PUBLISH передаёт сохранённые результаты завершённого анализа для формирования полного analysis_result.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stepId", "stepType", "testCaseId", "inputRefs", "context"],
+  "properties": {
+    "stepId": {
+      "type": "string",
+      "minLength": 1,
+       "description": "Идентификатор этой передачи шага (соответствует stepId в analysis-context.json). Каждая новая передача или повтор получает новый stepId; он идентифицирует активный запрос."
+    },
+    "stepType": {
+      "type": "string",
+      "enum": ["VALIDATE_TEST_CASE", "ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
+      "description": "Тип LLM-этапа. PUBLISH формирует полный опубликованный результат из сохранённых данных анализа."
+    },
+    "testCaseId": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Идентификатор теста для per-test LLM-этапа; null для PUBLISH уровня набора."
+    },
+    "inputRefs": {
+      "type": "array",
+      "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+      "description": "Непрозрачные внутренние file refs входных snapshots/артефактов; TERA передаёт их без изменения соответствующему MCP активного хранилища."
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Контекст LLM-задачи. Для VALIDATE_TEST_CASE содержит каталог критериев и ссылки на TestDescription, исходный код TestCase и TestRunReport; для ANALYZE_EXECUTION — ссылки на TestRunReport и результат VALIDATE_TEST_CASE; для CLASSIFY_FAILURE — результаты двух предыдущих шагов и связанные evidence. Для PUBLISH содержит полный набор сохранённых входных данных отчёта."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "stepType": { "const": "PUBLISH" } }, "required": ["stepType"] },
+      "then": {
+        "properties": {
+          "testCaseId": { "type": "null" },
+          "context": {
+            "required": ["analysisId", "testRunExecutionId", "targetAnalysisStatus", "committedResults", "currentState"],
+            "properties": {
+              "analysisId": { "type": "string", "minLength": 1 },
+              "testRunExecutionId": { "type": "string", "minLength": 1 },
+              "targetAnalysisStatus": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "PARTIAL", "WAITING_FOR_DATA", "WAITING_FOR_LLM", "INSUFFICIENT_DATA", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"] },
+              "committedResults": {
+                "type": "array",
+                "items": { "type": "object", "additionalProperties": true },
+                "description": "Сохранённые результаты тестов и сведения о runs в порядке очереди; для WAITING_FOR_DATA/PARTIAL включает завершённые и уже начатые кейсы, но не будущие PENDING-кейсы. Изолированный сбой передаётся как неполный testResult со status FAILED и причиной в missingInformation."
+              },
+              "currentState": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Актуальные сохранённые задачи, report tasks, missing information и прочие данные верхнего уровня. При повторном PUBLISH используются сохранённые результаты и актуальное состояние; диагностика и уже выполненные побочные операции не повторяются."
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "stepType": { "enum": ["VALIDATE_TEST_CASE", "ANALYZE_EXECUTION", "CLASSIFY_FAILURE"] } }, "required": ["stepType"] },
+      "then": { "properties": { "testCaseId": { "type": "string", "minLength": 1 } } }
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "stepId": "step-publish-001",
+  "testCaseId": null,
+  "stepType": "PUBLISH",
+  "stepStatus": "COMPLETED",
+  "startedAt": "2026-12-02T10:00:00Z",
+  "completedAt": "2026-12-02T10:00:10Z",
+  "order": 10,
+  "dependencies": ["step-105"],
+  "resultRef": "steps/step-publish-001.json",
+  "inputRefs": ["steps/step-103.json", "steps/step-104.json", "steps/step-105.json"],
+  "output": {
+    "analysisResult": {
+      "schemaVersion": "1.0",
+      "analysisId": "analysis-789",
+      "testRunExecutionId": "exec-123",
+      "analysisStatus": "COMPLETED",
+      "tasks": [],
+      "nextAction": {
+        "actionType": null,
+        "targetAgent": null,
+        "requestRef": null
+      },
+      "missingInformation": [],
+      "testResults": [
+        {
+          "testCaseId": "TC-42",
+          "testCasePath": "tests/TC-42.spec.ts",
+          "analysisStatus": "COMPLETED",
+          "validation": { "status": "INCONCLUSIVE", "coverage": 1.0 },
+          "diagnosis": {
+            "failureCategory": "UNKNOWN",
+            "rootCause": null,
+            "confirmedCauses": [],
+            "expectedBehavior": null,
+            "actualBehavior": null,
+            "evidenceRefs": [],
+            "alternativeHypotheses": []
+          },
+          "flakyAssessment": { "status": "NOT_ASSESSED", "evidenceRefs": [] },
+          "recommendations": [
+            {
+              "priority": "MEDIUM",
+              "action": "Collect the response evidence needed to confirm why the test failed.",
+              "reason": "The available evidence does not establish a supported failure category.",
+              "evidenceRefs": [],
+              "actionType": "COLLECT_EVIDENCE",
+              "expectedOutcome": "Additional evidence supports a specific diagnosis.",
+              "ref": null
+            }
+          ],
+          "missingInformation": [
+            { "item": "Evidence explaining the failed test step", "reason": "The available run data is insufficient to confirm a root cause." }
+          ],
+          "nextAction": {
+            "actionType": "COLLECT_EVIDENCE",
+            "targetAgent": null,
+            "requestRef": null
+          },
+          "runs": [
+            { "runId": "run-42", "status": "FAILED", "timestamp": "2026-11-26T12:00:00Z" }
+          ]
+        }
+      ]
+    }
+  },
+  "evidenceRefs": [],
+  "findings": [],
+  "missingInformation": [],
+  "error": null,
+  "stepCommitted": true
+}

@@ -1,0 +1,6 @@
+# This file replaces the super-linter template of the same name and keeps the template
+# settings: 120 columns, as ruff format; and E203, the whitespace before a slice colon
+# that black-style formatting produces on purpose.
+[flake8]
+max-line-length = 120
+extend-ignore = E203

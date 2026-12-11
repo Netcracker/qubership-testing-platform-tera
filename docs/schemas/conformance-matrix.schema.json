@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "conformance-matrix.schema.json",
+  "title": "TERA Conformance Matrix",
+  "description": "Матрица соответствия testCase ↔ test-description. Хранится в output.matrix шага VALIDATE_TEST_CASE. Источник: D1 §2.1–2.4; DEC-034.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "requirementId",
+      "criterion",
+      "mandatory",
+      "severity",
+      "requirement",
+      "testCaseImplementation",
+      "testCaseRefs",
+      "expectedBehavior",
+      "actualBehavior",
+      "matchStatus",
+      "evidenceRefs",
+      "reasoning",
+      "missingInformation"
+    ],
+    "properties": {
+      "requirementId": {
+        "type": "string",
+        "pattern": "^REQ-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})$",
+        "description": "Идентификатор требования формата REQ-001, REQ-1000 и далее без ограничения длины, назначенный PI-001 по порядку появления требования. Уникальность проверяется Core в пределах матрицы."
+      },
+      "criterion": {
+        "type": "string",
+        "enum": [
+          "SCENARIO_INTENT",
+          "PRECONDITIONS",
+          "STEP_COVERAGE",
+          "STEP_SEMANTICS",
+          "DATA_FLOW",
+          "ASSERTIONS",
+          "DEPENDENCIES_AND_CONTRACTS",
+          "FINAL_STATE"
+        ],
+        "description": "Критерий соответствия C1…C8 (D1 §2.1)."
+      },
+      "mandatory": {
+        "type": ["boolean", "null"],
+        "description": "Обязательность извлекается PI-001 из нормативного смысла TestDescription или применимого детерминированного контекста: true/false при однозначном сигнале, null при отсутствии сигнала, неоднозначности или конфликте. Заголовок раздела сам по себе значения не задаёт."
+      },
+      "severity": {
+        "type": "string",
+        "enum": ["CRITICAL", "MAJOR", "MINOR"],
+        "description": "Независимая от mandatory оценка критичности требования для отчётности и приоритета рекомендаций. Если источник не задаёт значение, PI-001 оценивает его и обосновывает в reasoning; на validation.status не влияет."
+      },
+      "requirement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "description", "sourceRefs"],
+        "properties": {
+          "source": { "type": "string", "const": "TestDescription" },
+          "description": { "type": "string", "minLength": 1 },
+          "sourceRefs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "startLine", "endLine"],
+              "properties": {
+                "file": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+                "startLine": { "type": "integer", "minimum": 1 },
+                "endLine": { "type": "integer", "minimum": 1 }
+              }
+            },
+            "description": "Непустой список всех исходных фрагментов требования в TestDescription, включая повторы или конфликтующие формулировки. Core проверяет структуру, но не существование snapshot и не фактические границы строк."
+          }
+        }
+      },
+      "testCaseImplementation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description"],
+        "properties": {
+          "stepId": { "type": ["string", "null"] },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      },
+      "testCaseRefs": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+            "startLine": { "type": ["integer", "null"], "minimum": 1 },
+            "endLine": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        }
+      },
+      "expectedBehavior": { "type": ["string", "null"] },
+      "actualBehavior": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "description"],
+        "properties": {
+          "status": { "type": "string", "enum": ["AVAILABLE", "NOT_AVAILABLE"] },
+          "description": { "type": ["string", "null"] }
+        }
+      },
+      "matchStatus": {
+        "type": "string",
+        "enum": ["MATCH", "MISMATCH", "PARTIAL_MATCH", "NOT_VERIFIABLE", "NOT_APPLICABLE"],
+        "description": "Результат сопоставления (DEC-034 п.1)."
+      },
+      "evidenceRefs": {
+        "type": "array",
+        "items": {
+          "$ref": "evidence-ref.schema.json"
+        },
+        "description": "Для NOT_APPLICABLE массив может быть пустым; для NOT_VERIFIABLE он может быть пустым только при непустых reasoning и missingInformation. Для MATCH, MISMATCH и PARTIAL_MATCH требуется минимум одна ссылка."
+      },
+      "reasoning": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Обоснование результата. Обязательно непустое; при NOT_APPLICABLE — единственное основание."
+      },
+      "missingInformation": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Что требуется для завершения проверки (свободный текст)."
+      }
+    },
+    "allOf": [
+      {
+        "description": "При NOT_APPLICABLE и NOT_VERIFIABLE evidenceRefs может быть пустым; для MATCH, MISMATCH и PARTIAL_MATCH требуется минимум один элемент.",
+        "if": {
+          "properties": { "matchStatus": { "enum": ["MATCH", "MISMATCH", "PARTIAL_MATCH"] } },
+          "required": ["matchStatus"]
+        },
+        "then": {
+          "properties": {
+            "evidenceRefs": { "type": "array", "minItems": 1 }
+          }
+        }
+      },
+      {
+        "description": "NOT_VERIFIABLE с пустыми evidenceRefs допустим только при наличии объяснения и явного указания недостающей информации.",
+        "if": {
+          "properties": {
+            "matchStatus": { "const": "NOT_VERIFIABLE" },
+            "evidenceRefs": { "maxItems": 0 }
+          },
+          "required": ["matchStatus", "evidenceRefs"]
+        },
+        "then": {
+          "properties": {
+            "reasoning": { "type": "string", "minLength": 1 },
+            "missingInformation": { "type": "array", "minItems": 1 }
+          }
+        }
+      }
+    ]
+  }
+}
