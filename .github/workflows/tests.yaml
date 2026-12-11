@@ -1,7 +1,8 @@
 ---
 # Runs the pytest suite of the Python sources.
-# The Python version comes from .python-version, the dependencies and pytest come from the
-# dev extras of pyproject.toml.
+# The matrix covers the edges of requires-python in pyproject.toml (">=3.10"):
+# the minimum supported version and the version pinned in .python-version.
+# The dependencies and pytest come from the dev extras of pyproject.toml.
 # The build directory must exist before the editable install: setup.cfg pins
 # egg_base = build, so pip fails with "'build' does not exist" without it.
 # More: https://docs.pytest.org
@@ -30,6 +31,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.14"]
     steps:
       - name: "Check out the repository"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,7 +43,7 @@ jobs:
       - name: "Set up Python"
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version-file: .python-version
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: "Create the build directory for the editable install"
