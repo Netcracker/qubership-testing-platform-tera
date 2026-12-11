@@ -49,10 +49,31 @@ After implementation:
 1. Check modified files.
 2. Check imports and dependencies.
 3. Run relevant tests.
-4. Check for unintended changes.
-5. Verify that implementation matches the requirements.
+4. Run the linters on the changed files (see Linters below).
+5. Check for unintended changes.
+6. Verify that implementation matches the requirements.
 
 Do not claim successful verification without executing the corresponding checks.
+
+### Linters
+
+Run every linter that CI runs (super-linter, `.github/workflows/super-linter.yaml`)
+against the files you changed, before you commit. Always pass the repository's own
+configuration files from `.github/linters/`: tool defaults do not match CI (for
+example, flake8 and ruff format keep 120 columns here, not their defaults).
+
+For Python files, run with the project interpreter (`.venv`):
+
+```text
+python -m ruff format --config .github/linters/.ruff.toml <changed files>
+python -m ruff check --config .github/linters/.ruff.toml <changed files>
+python -m flake8 --config .github/linters/.flake8 <changed files>
+python -m pylint --rcfile .github/linters/.python-lint <changed files>
+python -m mypy --config-file .github/linters/.mypy.ini <changed files>
+```
+
+A lint failure on the PR is a defect of the change, not of CI. Report lint results
+together with test results. Do not commit files that fail a linter.
 
 ## 6. Final Report
 
