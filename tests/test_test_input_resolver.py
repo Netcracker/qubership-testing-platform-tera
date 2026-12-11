@@ -215,7 +215,12 @@ class AllureGitLabResolverTests(unittest.TestCase):
             "TestGeneration/tests/TestDesign/case-test-description.md"
         )
         downloaded: list[str] = []
-        resolver._download_repository_file = lambda path: downloaded.append(path) or b"description"  # type: ignore[method-assign]
+
+        def _fake_download(path: str) -> bytes:
+            downloaded.append(path)
+            return b"description"
+
+        resolver._download_repository_file = _fake_download  # type: ignore[method-assign]
         test_case = InputFile("TestGeneration/tests/TestScenario/case.spec.ts", b"case")
 
         found = resolver.resolve_test_description(

@@ -238,7 +238,9 @@ class AllureGitLabTestInputResolver:
                     )
                 repository_path = self._gitlab_repository_path(explicit)
                 if repository_path is None:
-                    raise TestInputResolutionError("Explicit TestDescription URL is not a configured GitLab file locator.")
+                    raise TestInputResolutionError(
+                        "Explicit TestDescription URL is not a configured GitLab file locator."
+                    )
                 return self._download_test_description(repository_path)
             if explicit_scheme in {None, "file"}:
                 path = self._local_candidate(explicit, summary_locator, self.test_design_paths)

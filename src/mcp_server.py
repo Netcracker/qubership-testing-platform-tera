@@ -178,16 +178,15 @@ def _run_resume(
 ) -> dict[str, Any]:
     """Resume a workflow in the background and signal after resume is persisted."""
     try:
+
+        def _on_resume_started(resumed_id: str, step_id: str, selected_test_id: str | None = None) -> None:
+            _mark_resume_started(active_workflow, resumed_id, step_id, selected_test_id)
+
         runner = WorkflowRunner(
             event_reporter=reporter,
             cancel_event=active_workflow.cancel_event,
             cancellation_lock=active_workflow.cancellation_lock,
-            on_resume_started=lambda resumed_id, step_id, selected_test_id=None: _mark_resume_started(
-                active_workflow,
-                resumed_id,
-                step_id,
-                selected_test_id,
-            ),
+            on_resume_started=_on_resume_started,
         )
         resume_options: dict[str, str] = {}
         if test_case_id is not None:
