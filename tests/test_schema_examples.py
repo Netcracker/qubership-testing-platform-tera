@@ -54,11 +54,7 @@ def _schema_registry() -> Registry:
 
 
 def test_every_example_file_maps_to_a_known_schema() -> None:
-    unknown = [
-        path.name
-        for path in _example_paths()
-        if path.name.split(".")[0] not in EXAMPLE_SCHEMA_BASES
-    ]
+    unknown = [path.name for path in _example_paths() if path.name.split(".")[0] not in EXAMPLE_SCHEMA_BASES]
     assert not unknown, f"examples without a known schema prefix: {unknown}"
 
 
@@ -70,6 +66,4 @@ def test_example_validates_against_its_schema(example_path: Path) -> None:
 
     validator = Draft202012Validator(schema, registry=_schema_registry())
     errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.path))
-    assert not errors, "\n".join(
-        f"{list(error.path)}: {error.message}" for error in errors
-    )
+    assert not errors, "\n".join(f"{list(error.path)}: {error.message}" for error in errors)

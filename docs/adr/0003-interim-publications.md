@@ -106,7 +106,7 @@ Positive:
 Negative and neutral:
 
 - a new file appears in the analysis directory; the persisted-layout
-  documentation (`docs/workflow.md`) and the schema README gain it;
+  documentation (`docs/workflow.md`) and the schema readme gain it;
 - Core gains assembly code with its own tests: both statuses, both storage
   modes (`CLOUD_ENABLE=true/false`), and a resume after an interim
   publication;
