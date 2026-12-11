@@ -45,11 +45,18 @@ python -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 mkdir -p build
 pip install -e ".[dev]"
+python scripts/write_tera_python_path.py
 ```
 
 `setup.cfg` sets `egg_base = build`, so pip needs the `build` directory to exist before it can
 install the project. Create it once after cloning. On Windows PowerShell, use
 `New-Item -ItemType Directory build`.
+
+The last command records the interpreter in `~/.config/opencode/tera-python.txt`, the file that
+`opencode.json` reads to start the TERA MCP server (see
+[Running the server](#running-the-server)). The script checks that the environment has TERA's
+runtime dependencies and exits with an error when it does not. Re-run it after switching to a
+different environment, or edit the file by hand.
 
 ## Configuration
 
@@ -80,14 +87,28 @@ python -m src.mcp_server
 Core imports modules as `src.*` and locates `config/`, `docs/schemas/`, and `analysis/` relative to
 the repository root, so the working directory matters.
 
-`opencode.json` registers the server for OpenCode. Create the file `~/.config/opencode/tera-python.txt`
-containing the path to the Python interpreter of the environment TERA is installed in (see
-[Installation](#installation)): on Windows the `python.exe` of that environment, on Unix its
-`python`. OpenCode reads the file when the server starts and on every reload, so switching the
-interpreter needs only `/reload`. The server starts in the workspace directory, so the
-configuration file holds no machine-specific paths. If the file is missing or empty, the TERA
-server fails to start. The `plugins` entry points at `.opencode/plugins/tera-monitor`, which is
-part of this repository.
+`opencode.json` starts the server with the interpreter path read from the file
+`~/.config/opencode/tera-python.txt`. The file must contain exactly the absolute path to the
+interpreter, with no quotes and no trailing newline: the content becomes the first element of the
+server command line. [Installation](#installation) writes it with
+`scripts/write_tera_python_path.py`, which records the interpreter it runs under and refuses to
+record one that lacks TERA's runtime dependencies. To write the file by hand, put the absolute
+path of the installed environment's interpreter there: `.venv\Scripts\python.exe` on Windows,
+`.venv/bin/python` on Unix. The file holds that one line and nothing else:
+
+```text
+C:\Users\alice\qubership-testing-platform-tera\.venv\Scripts\python.exe
+```
+
+```text
+/home/alice/qubership-testing-platform-tera/.venv/bin/python
+```
+
+OpenCode reads the file when the server starts and on every reload, so switching the interpreter
+means writing the new path into the file and running `/reload`. The server starts in the workspace
+directory, so the configuration file holds no machine-specific paths. If the file is missing or
+empty, the TERA server fails to start. The `plugins` entry points at `.opencode/plugins/tera-monitor`,
+which is part of this repository.
 
 ## MCP operations
 
