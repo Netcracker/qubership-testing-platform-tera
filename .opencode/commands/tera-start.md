@@ -2,33 +2,4 @@
 description: Start a new TERA test-run analysis
 ---
 
-Запусти новый анализ TERA.
-
-Пользовательские аргументы:
-$ARGUMENTS
-
-Действия:
-
-1. Извлеки значение параметра --summary из пользовательских аргументов.
-2. Вызови MCP-инструмент tera_start.
-3. Передай ему summary_source.
-4. Выведи пользователю analysisId и текущий статус.
-5. Не выполняй анализ самостоятельно.
-6. Не имитируй выполнение этапов.
-7. Если инструмент вернул ошибку, сообщи её пользователю.
-
-## Формат ответа
-
-Не показывай пользователю:
-
-- Список выполненных внутренних действий.
-- Технические инструкции для LLM.
-
-MCP возвращает управление после создания `analysis-context.json`; workflow после
-этой точки продолжается в фоне. Покажи возвращённые MCP `analysisId` и статус;
-не утверждай, что анализ завершён.
-
-Показывай только результат выполнения команды:
-
-- Analysis ID: `<analysisId>`
-- Status: `<status>`
+Read and follow the TERA start procedure in the repository file `.opencode/procedures/tera-start.md`. User arguments: $ARGUMENTS
