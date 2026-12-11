@@ -14,6 +14,7 @@ summary. Python Core создаёт один `analysisId` и сохраняет 
 analysis/{YYYY-MM-DD}/{analysisId}/
   analysis-context.json
   analysis_result.json          # создаётся после PUBLISH
+  analysis_report.md            # создаётся после REPORT
   inputs/
     {имя summary-файла}
     manifest.json
@@ -66,6 +67,17 @@ analysis/{YYYY-MM-DD}/{analysisId}/
 7. После обработки очереди один раз запускается **PUBLISH** со всеми
    зафиксированными результатами тестов. Полный `analysisResult` проверяется
    по схеме и сохраняется в `analysis_result.json`.
+8. **REPORT** — по зафиксированному `analysis_result.json` формируется
+   человекочитаемый Markdown-отчёт. Core повторно читает опубликованный
+   результат, проверяет его по схеме и по совпадению `analysisId`, затем одним
+   text-only запросом передаёт LLM prompt
+   `src/agents/prompts/report.md` с контекстом `analysisId`, `analysisDate`
+   (имя датированного каталога) и `analysisResult`. Выполняется не более двух
+   попыток (одна повторная). Ответ принимается только при наличии заголовка и
+   Markdown-таблицы; JSON-схемы у отчёта нет — его структуру определяет prompt
+   и эта минимальная структурная проверка. Успешный ответ сохраняется как
+   `analysis_report.md`, шаг коммитится (`steps/step-report.json`), а в
+   `analysis-context.json` добавляется артефакт `FINAL_REPORT`.
 
 ## Отображение прогресса
 
@@ -97,10 +109,11 @@ MCP-операция `start` запускает Core в worker thread и воз�
 
 Корневая запись Progress Tool представляет один анализ; дочерние записи —
 `PREPARE_SUMMARY`, очередь `PROCESS_TESTS`, отдельные тесты и их фазы, а также
-`PUBLISH`. ID тестов формируются из hash `testCaseId`, поэтому исходный ID не
-включается в ID записи. Прогресс очереди определяется по позиции и числу тестов
-из события `TEST_STARTED`/`TEST_COMPLETED`; это доля завершённых тестов, а не
-оценка внутритестовой работы. События фаз обновляют их статус и последний detail.
+`PUBLISH` и `REPORT` («Формирование Markdown-отчёта»). ID тестов формируются из
+hash `testCaseId`, поэтому исходный ID не включается в ID записи. Прогресс
+очереди определяется по позиции и числу тестов из события
+`TEST_STARTED`/`TEST_COMPLETED`; это доля завершённых тестов, а не оценка
+внутритестовой работы. События фаз обновляют их статус и последний detail.
 MCP session ID из request metadata OpenCode используется для изоляции ключей
 состояния; при отсутствии ID используются обычные ключи без сессии.
 
@@ -143,7 +156,7 @@ Tool state, MCP progress, события OpenCode, сообщения сесси
 Показываются общий счётчик обработанных тестов очереди `completedTests / totalTests`,
 текущий тест и его статус, текущая фаза,
 PREPARE (с подшагами TEST_RUN, TEST_CASE и DESCRIPTION),
-VALIDATE_TEST_CASE, ANALYZE_EXECUTION, CLASSIFY_FAILURE и PUBLISH, а также
+VALIDATE_TEST_CASE, ANALYZE_EXECUTION, CLASSIFY_FAILURE, PUBLISH и REPORT, а также
 тесты со статусом `COMPLETED`, обработанные тесты с `INSUFFICIENT_DATA`, ошибки и
 тесты со статусом `WAITING_FOR_DATA`. Тексты ошибок LLM и Core не показываются:
 отображается только код ошибки и идентификатор теста.
@@ -235,6 +248,15 @@ snapshots с `sourceKind: TEST_CASE_DEPENDENCY`, refs и SHA-256 в manifest и
 полный результат доступен отдельно через артефакт анализа и status-интерфейс.
 `analysis_result.json` остаётся машинно-читаемым артефактом, управляемым схемой
 [`schemas/analysis-result.schema.json`](schemas/analysis-result.schema.json).
+
+После успешного REPORT человекочитаемый отчёт доступен как `analysis_report.md`
+и как артефакт `FINAL_REPORT`. Если REPORT завершился ошибкой —
+`REPORT_GENERATION_FAILED`, `REPORT_SAVE_FAILED` или `REPORT_STATE_SAVE_FAILED`,
+— опубликованный `analysis_result.json` остаётся закоммиченным, анализ
+завершается со статусом `COMPLETED`, а шаг отчёта фиксируется как `FAILED` с
+`resume.allowed = true` и точкой продолжения `step-report`: отчёт можно
+сгенерировать повторно операцией `resume`. Недоступность отчёта отражается
+статусом шага и событиями, а не отдельным lifecycle-статусом анализа.
 
 ## Состояние и checkpoint
 

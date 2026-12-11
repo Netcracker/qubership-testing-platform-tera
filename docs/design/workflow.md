@@ -4,7 +4,8 @@
 
 This diagram records the current sequential workflow implemented by Python
 Core. It processes eligible tests from one summary report in their original
-order and publishes one analysis result after the test queue is complete.
+order and publishes one analysis result after the test queue is complete, then
+generates the human-readable Markdown report from the published result.
 
 ```mermaid
 flowchart TD
@@ -47,6 +48,12 @@ flowchart TD
     P --> Q
     Q --> R["Save analysis_result.json + publish step/state"]
     R --> S["Analysis result remains in artifacts"]
+    S --> RP["REPORT: revalidate published result; one text-only LLM call"]
+    RP --> RPV{"Markdown report with heading + table?"}
+    RPV -- Yes --> RPO["Save analysis_report.md; commit REPORT step; add FINAL_REPORT artifact"]
+    RPV -- "No, after one retry" --> RPF["Mark step-report FAILED; keep analysis_result.json committed; allow resume"]
+    RPO --> DONE["ANALYSIS_COMPLETED"]
+    RPF --> DONE
 
     RR["MCP resume(analysisId)"] --> RG{"Status IN_PROGRESS?"}
     RG -- Да --> RI["Return current status and test list"]
@@ -142,7 +149,21 @@ sequenceDiagram
     LLM-->>Core: Complete analysisResult
     Core->>Core: Validate result schema and queue order
     Core->>Store: Save publish step, analysis_result.json, final state
-    Core-->>Events: PHASE_COMPLETED(PUBLISH), ANALYSIS_COMPLETED
+    Core-->>Events: PHASE_COMPLETED(PUBLISH)
+    Events-->>Reporter: Показать событие
+    Core->>Store: Read and revalidate analysis_result.json (schema + analysisId)
+    Core->>LLM: REPORT prompt (analysisId, analysisDate, analysisResult)
+    LLM-->>Core: Markdown report, up to two attempts
+    alt Report generated and saved
+        Core->>Store: Save analysis_report.md, commit REPORT step, add FINAL_REPORT artifact
+        Core-->>Events: PHASE_COMPLETED(REPORT)
+    else Report unavailable
+        Note over Core,LLM: step-report FAILED, analysis_result.json stays committed, resume can retry REPORT
+        Core-->>Events: PHASE_FAILED(REPORT)
+    end
+    Events-->>Reporter: Показать событие
+    Core->>Store: Final state: planStatus COMPLETED
+    Core-->>Events: ANALYSIS_COMPLETED
     Events-->>Reporter: Показать событие
     Core-->>Core: Return machine-readable result and display text
 ```
@@ -163,6 +184,14 @@ sequenceDiagram
   recorded in `analysis-context.json` before the next phase begins.
 - `PUBLISH` runs once, after every queue entry has committed, and receives
   committed results in queue order.
+- `REPORT` runs once after `PUBLISH`, revalidates the published
+  `analysis_result.json` against the schema and `analysisId`, and requests a
+  Markdown report from the LLM in at most two attempts. A REPORT failure
+  (`REPORT_GENERATION_FAILED`, `REPORT_SAVE_FAILED`, `REPORT_STATE_SAVE_FAILED`)
+  marks only `step-report` failed, keeps the published result committed, and
+  allows `resume` to retry `REPORT`; the analysis lifecycle status stays
+  `COMPLETED`. The report has no JSON schema: its structure is defined by
+  `src/agents/prompts/report.md` and the minimal heading-plus-table check.
 - If required input data is missing, the workflow persists `WAITING_FOR_DATA`,
   keeps the current test selected, and makes no LLM call.
 - События прогресса отправляются после соответствующей записи на диск;
