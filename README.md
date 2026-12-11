@@ -80,10 +80,14 @@ python -m src.mcp_server
 Core imports modules as `src.*` and locates `config/`, `docs/schemas/`, and `analysis/` relative to
 the repository root, so the working directory matters.
 
-`opencode.json` registers the server for OpenCode. Replace the placeholder interpreter path, the
-placeholder repository path, and `PYTHONPATH` with values for your machine before use. The `plugins`
-entry points at `.opencode/plugins/tera-monitor`, which is not part of this repository; remove the
-entry unless you provide that plugin.
+`opencode.json` registers the server for OpenCode. Create the file `~/.config/opencode/tera-python.txt`
+containing the path to the Python interpreter of the environment TERA is installed in (see
+[Installation](#installation)): on Windows the `python.exe` of that environment, on Unix its
+`python`. OpenCode reads the file when the server starts and on every reload, so switching the
+interpreter needs only `/reload`. The server starts in the workspace directory, so the
+configuration file holds no machine-specific paths. If the file is missing or empty, the TERA
+server fails to start. The `plugins` entry points at `.opencode/plugins/tera-monitor`, which is
+part of this repository.
 
 ## MCP operations
 
