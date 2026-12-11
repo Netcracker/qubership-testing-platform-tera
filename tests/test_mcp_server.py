@@ -313,7 +313,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resume_started.is_set())
         self.assertFalse(workflow_finished.is_set())
 
-    async def test_addressed_resume_passes_selected_test_and_description_locator(self) -> None:
+    async def test_addressed_resume_passes_selected_test_and_each_input_locator(self) -> None:
         class FakeContext:
             async def report_progress(
                 self,
@@ -324,6 +324,11 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 del progress, total, message
 
         captured: dict[str, str] = {}
+        provided_sources = {
+            "test_run_source": "C:/fixtures/test-run.json",
+            "test_case_source": "https://git.example/case.ts",
+            "test_description_source": "https://git.example/case.md",
+        }
 
         class FakeRunner:
             def __init__(self, *, event_reporter: object, **kwargs: object) -> None:
@@ -357,14 +362,14 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 "analysis-123",
                 FakeContext(),  # type: ignore[arg-type]
                 test_case_id="case-2",
-                test_description_source="https://git.example/case.md",
+                **provided_sources,
             )
 
         self.assertEqual(
             captured,
             {
                 "test_case_id": "case-2",
-                "test_description_source": "https://git.example/case.md",
+                **provided_sources,
             },
         )
         self.assertEqual(result["testCaseId"], "case-2")
@@ -408,6 +413,26 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 "message": "Analysis cannot be resumed while its status is IN_PROGRESS.",
             },
         )
+        workflow_runner.assert_not_called()
+
+    async def test_resume_requires_case_id_for_provided_input(self) -> None:
+        class FakeContext:
+            async def report_progress(
+                self,
+                progress: float,
+                total: float | None = None,
+                message: str | None = None,
+            ) -> None:
+                del progress, total, message
+
+        with patch.object(mcp_server, "WorkflowRunner") as workflow_runner:
+            result = await mcp_server.resume(
+                "analysis-123",
+                FakeContext(),  # type: ignore[arg-type]
+                test_run_source="C:/fixtures/run.json",
+            )
+
+        self.assertEqual(result["error"]["code"], "INVALID_RESUME_INPUT")
         workflow_runner.assert_not_called()
 
     async def test_resume_refuses_when_another_resume_is_being_validated(self) -> None:

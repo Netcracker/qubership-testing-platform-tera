@@ -117,6 +117,19 @@ class LocalSourceAdapter:
         scheme = _locator_scheme(locator)
         return scheme is None or scheme == "file"
 
+    def fetch_file(self, locator: str) -> RetrievedSource:
+        """Read exactly one local file without applying summary discovery rules."""
+        if not self.supports(locator):
+            raise UnsupportedSourceError(f"Local source adapter cannot handle locator '{locator}'.")
+        path = self._path_from_locator(locator)
+        try:
+            if not path.is_file():
+                raise SourceAdapterError(f"Local source is not a file: '{path}'.")
+            selected = path.resolve(strict=True)
+            return RetrievedSource(str(selected), selected.name, selected.read_bytes())
+        except OSError as exc:
+            raise SourceAdapterError(f"Cannot read local source file '{path}': {exc}") from exc
+
     def fetch(self, locator: str) -> RetrievedSource:
         """Read a summary file identified by a local path or ``file`` URI.
 
@@ -276,6 +289,15 @@ class HttpSourceAdapter:
         except _HttpObjectNotFound:
             raise SourceAdapterError(f"No summary report was found under HTTP source '{locator}'.") from None
         return self._find_summary_in_directory(locator, final_locator, content)
+
+    def fetch_file(self, locator: str) -> RetrievedSource:
+        """Download exactly one HTTP(S) file without summary-specific validation."""
+        if not self.supports(locator):
+            raise UnsupportedSourceError(f"HTTP source adapter cannot handle locator '{locator}'.")
+        content, final_locator = self._download(locator)
+        if not unquote(Path(urlsplit(final_locator).path.rstrip("/")).name):
+            raise SourceAdapterError("HTTP source locator must identify a file.")
+        return self._retrieved(final_locator, content)
 
     def _download(self, locator: str) -> tuple[bytes, str]:
         request = Request(locator, headers={"User-Agent": "TERA/1.0"})

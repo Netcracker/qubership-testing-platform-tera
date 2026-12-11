@@ -71,6 +71,33 @@ class AllureGitLabResolverTests(unittest.TestCase):
     def _resolver(self, http: FakeHttp) -> AllureGitLabTestInputResolver:
         return AllureGitLabTestInputResolver(Config(self.config_path), http_get=http)
 
+    def test_loads_provided_local_test_run_and_checks_case_name(self) -> None:
+        source = Path(self.temporary_directory.name) / "provided-run.json"
+        source.write_text(json.dumps({"name": "Expected"}), encoding="utf-8")
+        resolver = self._resolver(FakeHttp({}))
+
+        result = resolver.load_provided_input(str(source), "TEST_RUN", {"test_name": "Expected"})
+
+        self.assertEqual(json.loads(result.content), {"name": "Expected"})
+        self.assertEqual(result.source_locator, str(source.resolve()))
+        with self.assertRaisesRegex(TestInputResolutionError, "does not match"):
+            resolver.load_provided_input(str(source), "TEST_RUN", {"test_name": "Different"})
+
+    def test_loads_provided_gitlab_test_case_using_configured_api(self) -> None:
+        locator = "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/case.ts"
+        endpoint = (
+            "https://git.example.test/api/v4/projects/group%2Fproject/repository/files/"
+            "TestGeneration%2Ftests%2FTestScenario%2Fcase.ts/raw?ref=master"
+        )
+        http = FakeHttp({endpoint: (b"test source", {})})
+        resolver = self._resolver(http)
+
+        result = resolver.load_provided_input(locator, "TEST_CASE", {"test_name": "Expected"})
+
+        self.assertEqual(result.content, b"test source")
+        self.assertEqual(result.source_locator, locator)
+        self.assertEqual(http.requests[0][1], {"PRIVATE-TOKEN": "test-token", "Accept": "application/json"})
+
     def test_http_test_run_search_uses_run_root_for_nested_summary(self) -> None:
         summary_url = (
             "https://results.example.test/run/email-notification-generated/email-notification-results-generated.json"

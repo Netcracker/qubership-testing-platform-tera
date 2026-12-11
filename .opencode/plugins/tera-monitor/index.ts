@@ -111,7 +111,7 @@ export default Plugin.define({
             await ctx.session.synthetic({
               sessionID: event.sessionID,
               text: markdown,
-              description: `Отчёт TERA ${analysisId}`,
+              description: `TERA report ${analysisId}`,
               resume: false,
             })
             delivered = true
@@ -137,10 +137,10 @@ export default Plugin.define({
       event.result = {
         ...event.result,
         content: delivered
-          ? "Анализ TERA завершён. Markdown-отчёт добавлен в сессию."
+          ? "TERA analysis completed. The Markdown report was added to the session."
           : result.status === "COMPLETED"
-            ? "Анализ TERA завершён; Markdown-отчёт недоступен."
-            : "TERA завершил обработку входных данных.",
+            ? "TERA analysis completed; the Markdown report is unavailable."
+            : "TERA finished processing the input data.",
       }
     })
   },

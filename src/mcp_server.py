@@ -174,6 +174,8 @@ def _run_resume(
     reporter: WorkflowEventReporter,
     active_workflow: _ActiveWorkflow,
     test_case_id: str | None = None,
+    test_run_source: str | None = None,
+    test_case_source: str | None = None,
     test_description_source: str | None = None,
 ) -> dict[str, Any]:
     """Resume a workflow in the background and signal after resume is persisted."""
@@ -192,6 +194,10 @@ def _run_resume(
         resume_options: dict[str, str] = {}
         if test_case_id is not None:
             resume_options["test_case_id"] = test_case_id
+        if test_run_source is not None:
+            resume_options["test_run_source"] = test_run_source
+        if test_case_source is not None:
+            resume_options["test_case_source"] = test_case_source
         if test_description_source is not None:
             resume_options["test_description_source"] = test_description_source
         return runner.resume(analysis_id, **resume_options)
@@ -455,9 +461,23 @@ async def resume(
     analysis_id: str,
     ctx: Context,
     test_case_id: str | None = None,
+    test_run_source: str | None = None,
+    test_case_source: str | None = None,
     test_description_source: str | None = None,
 ) -> dict[str, Any]:
     """Resume in the background and return after its checkpoint is persisted."""
+    supplied_sources = [
+        source
+        for source in (test_run_source, test_case_source, test_description_source)
+        if source is not None
+    ]
+    if supplied_sources and test_case_id is None:
+        return _status_error(
+            "INVALID_RESUME_INPUT",
+            "test_case_id is required when providing a test input source.",
+        )
+    if any(not isinstance(source, str) or not source.strip() for source in supplied_sources):
+        return _status_error("INVALID_RESUME_INPUT", "Provided test input source must not be empty.")
     with _ACTIVE_WORKFLOWS_LOCK:
         current_status = _analysis_status_response(analysis_id)
         if not current_status.get("ok"):
@@ -495,6 +515,8 @@ async def resume(
             reporter,
             active_workflow,
             test_case_id,
+            test_run_source,
+            test_case_source,
             test_description_source,
         )
     )

@@ -66,16 +66,17 @@ flowchart TD
     RPO --> DONE["АНАЛИЗ ЗАВЕРШЁН"]
     RPF --> DONE
 
-    RR["MCP resume(analysisId, test_case_id?)"] --> RG{"Status IN_PROGRESS?"}
+    RR["MCP resume(analysisId, test_case_id?, input locators?)"] --> RG{"Status IN_PROGRESS?"}
     RG -- Да --> RI["Вернуть текущий статус и список тестов"]
     RG -- Нет --> RV["Проверить checkpoint и зафиксированные артефакты"]
     RV --> RS["Сохранить IN_PROGRESS и resumeFromStepId"]
     RS --> RR0["Вернуть analysisId, status и resumeFromStepId"]
     RS --> RB{"Адресный resume?"}
     RB -- "Нет" --> RA["Продолжить очередь с первого незакоммиченного шага"]
-    RB -- "Да" --> RC["Обработать только выбранный кейс с первого незакоммиченного шага"]
+    RB -- "Да" --> RC["Обработать только выбранный кейс; принять недостающие locators"]
     RA --> F
     RC --> T
+    T --> RSP["PUBLISH обновлён; REPORT выбранного кейса сохранён в analysis_report_resume_NNN.md"]
 
     E -. "Событие прогресса" .-> EV["События workflow"]
     EV -. "Вывод в stderr" .-> CE["Отчёт в консоль"]

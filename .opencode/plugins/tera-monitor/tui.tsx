@@ -54,16 +54,16 @@ function phaseLabel(phase: string): string {
 
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
-    PENDING: "Ожидает",
-    IN_PROGRESS: "Выполняется",
-    COMPLETED: "Завершено",
-    WAITING_FOR_DATA: "Ожидаются данные",
-    SKIPPED: "Пропущено",
-    FAILED: "Ошибка",
-    CANCELLED: "Отменён",
-    PARTIAL: "Частично выполнен",
-    INSUFFICIENT_DATA: "Недостаточно данных",
-    NOT_STARTED: "Не начато",
+    PENDING: "Pending",
+    IN_PROGRESS: "In progress",
+    COMPLETED: "Completed",
+    WAITING_FOR_DATA: "Waiting for data",
+    SKIPPED: "Skipped",
+    FAILED: "Failed",
+    CANCELLED: "Cancelled",
+    PARTIAL: "Partially completed",
+    INSUFFICIENT_DATA: "Insufficient data",
+    NOT_STARTED: "Not started",
   }
   return labels[status] ?? status
 }
@@ -71,7 +71,8 @@ function statusLabel(status: string): string {
 function phaseColor(theme: TuiTheme, status: string): ThemeColor {
   if (status === "FAILED") return theme.text.feedback.error.base
   if (status === "WAITING_FOR_DATA") return theme.text.feedback.warning.base
-  if (status === "COMPLETED" || status === "SKIPPED") return theme.text.feedback.success.base
+  if (status === "SKIPPED") return theme.text.muted
+  if (status === "COMPLETED") return theme.text.feedback.success.base
   return theme.text.base
 }
 
@@ -84,7 +85,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
   const [references, setReferences] = createSignal<AnalysisReference[]>([])
   const [selectedId, setSelectedId] = createSignal("")
   const [view, setView] = createSignal<MonitorView>()
-  const [message, setMessage] = createSignal("Поиск анализов TERA…")
+  const [message, setMessage] = createSignal("Searching for TERA analyses…")
   const [revision, setRevision] = createSignal<{ bridge: string | undefined; snapshot: string | undefined }>()
   const project = projectDirectory(context)
   const analysisRoot = project ? join(project, "analysis") : undefined
@@ -115,11 +116,11 @@ function MonitorPanel(props: { panel: PanelInput }) {
         setRevision(nextRevision)
         setMessage("")
       } else {
-        setMessage("Не удалось прочитать актуальное состояние анализа.")
+        setMessage("Could not read the latest analysis state.")
       }
     } catch {
       if (!disposed && token === refreshToken) {
-        setMessage("Не удалось обновить состояние анализа.")
+        setMessage("Could not refresh the analysis state.")
       }
     } finally {
       if (token === refreshToken) refreshing = false
@@ -133,10 +134,10 @@ function MonitorPanel(props: { panel: PanelInput }) {
 
   async function loadAnalyses(): Promise<void> {
     if (!analysisRoot) {
-      setMessage("Не удалось определить каталог текущего проекта OpenCode.")
+      setMessage("Could not determine the current OpenCode project directory.")
       return
     }
-    setMessage("Поиск анализов TERA…")
+    setMessage("Searching for TERA analyses…")
     try {
       const found = await listAnalyses(analysisRoot)
       if (disposed) return
@@ -146,7 +147,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
         setRevision(undefined)
         setSelectedId("")
         setView(undefined)
-        setMessage("В каталоге analysis не найдено анализов с корректным analysis-context.json.")
+        setMessage("No analyses with a valid analysis-context.json were found in the analysis directory.")
       } else if (found.length === 1) {
         invalidateRefresh()
         setRevision(undefined)
@@ -158,7 +159,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
         setRevision(undefined)
         setSelectedId("")
         setView(undefined)
-        setMessage(`Найдено анализов: ${found.length}. Нажмите «s», чтобы выбрать analysisId.`)
+        setMessage(`Found ${found.length} analyses. Press "s" to select an analysisId.`)
       }
     } catch {
       if (!disposed) {
@@ -167,7 +168,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
         setReferences([])
         setSelectedId("")
         setView(undefined)
-        setMessage("Не удалось прочитать каталог analysis.")
+        setMessage("Could not read the analysis directory.")
       }
     }
   }
@@ -178,11 +179,11 @@ function MonitorPanel(props: { panel: PanelInput }) {
       const choices = await listAnalyses(analysisRoot)
       setReferences(choices)
       if (choices.length === 0) {
-        setMessage("В каталоге analysis нет доступных анализов TERA.")
+        setMessage("No TERA analyses are available in the analysis directory.")
         return
       }
       const selected = await context.ui.dialog.select({
-        title: "Выбрать analysisId для TERA Monitor",
+        title: "Select an analysisId for TERA Monitor",
         current: selectedId() || undefined,
         options: choices.map((reference) => ({
           title: reference.analysisId,
@@ -195,10 +196,10 @@ function MonitorPanel(props: { panel: PanelInput }) {
       setRevision(undefined)
       setView(undefined)
       setSelectedId(selected)
-      setMessage("Загрузка состояния анализа…")
+      setMessage("Loading analysis state…")
       await refreshSelected()
     } catch {
-      setMessage("Не удалось получить список анализов TERA.")
+      setMessage("Could not retrieve the list of TERA analyses.")
     }
   }
 
@@ -208,7 +209,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
     commands: [
       {
         id: "tera-monitor.select-analysis",
-        title: "TERA Monitor: выбрать analysisId",
+        title: "TERA Monitor: Select analysisId",
         group: "TERA Monitor",
         bind: "s",
         enabled: () => props.panel.focused,
@@ -216,7 +217,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
       },
       {
         id: "tera-monitor.refresh",
-        title: "TERA Monitor: обновить состояние",
+        title: "TERA Monitor: Refresh status",
         group: "TERA Monitor",
         bind: "r",
         enabled: () => props.panel.focused,
@@ -224,7 +225,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
       },
       {
         id: "tera-monitor.close",
-        title: "Закрыть TERA Monitor",
+        title: "Close TERA Monitor",
         group: "TERA Monitor",
         bind: "escape",
         enabled: () => props.panel.focused,
@@ -250,7 +251,7 @@ function MonitorPanel(props: { panel: PanelInput }) {
         <text fg={context.theme.text.muted}>{message()}</text>
       </Show>
       <Show when={references().length > 1 || selectedId()}>
-        <text fg={context.theme.text.muted}>s — выбрать анализ · r — обновить · Esc — закрыть</text>
+        <text fg={context.theme.text.muted}>s — select analysis · r — refresh · Esc — close</text>
       </Show>
       <Show when={references().length > 1}>
         <For each={references()}>
@@ -298,36 +299,36 @@ function AnalysisDetails(props: {
     <box flexDirection="column" gap={1}>
       <text fg={props.theme.text.base}>analysisId: {props.view.analysisId}</text>
       <text fg={phaseColor(props.theme, props.view.analysisStatus)}>
-        Состояние: {statusLabel(props.view.analysisStatus)}
+        Status: {statusLabel(props.view.analysisStatus)}
       </text>
       <text fg={props.theme.text.muted}>Test-run execution: {props.view.testRunExecutionId || "—"}</text>
       <text fg={props.theme.text.muted}>
-        Общий прогресс: {props.view.completedTests}/{props.view.totalTests} ({progressPercent()}%)
+        Overall progress: {props.view.completedTests}/{props.view.totalTests} ({progressPercent()}%)
       </text>
       <text fg={phaseColor(props.theme, props.view.currentTestStatus ?? "PENDING")}>
-        Текущий тест: {props.view.currentTestId ?? "—"} · {currentPosition()}
+        Current test: {props.view.currentTestId ?? "—"} · {currentPosition()}
         {props.view.currentTestStatus ? ` · ${statusLabel(props.view.currentTestStatus)}` : ""}
       </text>
       <text fg={props.theme.text.muted}>
-        Текущая фаза: {props.view.currentPhase ? phaseLabel(props.view.currentPhase) : "—"}
+        Current phase: {props.view.currentPhase ? phaseLabel(props.view.currentPhase) : "—"}
         {props.view.currentPhaseStatus ? ` · ${statusLabel(props.view.currentPhaseStatus)}` : ""}
       </text>
-      <text fg={props.theme.text.muted}>Обновлено: {shortTimestamp(props.view.updatedAt)}</text>
+      <text fg={props.theme.text.muted}>Updated: {shortTimestamp(props.view.updatedAt)}</text>
 
-      <text fg={props.theme.text.base}>Фазы</text>
+      <text fg={props.theme.text.base}>Phases</text>
       <For each={props.view.phases}>
         {(phase) => <PhaseRow phase={phase} theme={props.theme} />}
       </For>
 
-      <text fg={props.theme.text.base}>Тесты</text>
+      <text fg={props.theme.text.base}>Tests</text>
       <text fg={props.theme.text.muted}>
-        Завершены с результатом: {completedTestCount() > 0
+        Completed with results: {completedTestCount() > 0
           ? `${completedTestCount()} · ${completedTests().map((test) => test.testCaseId).join(", ")}${completedTestCount() > completedTests().length ? ", …" : ""}`
           : "0"}
       </text>
-      <text fg={props.theme.text.muted}>Обработано очередью: {props.view.completedTests}/{props.view.totalTests}</text>
+      <text fg={props.theme.text.muted}>Processed in queue: {props.view.completedTests}/{props.view.totalTests}</text>
       <text fg={phaseColor(props.theme, "FAILED")}>
-        Ошибки: {failedCount() > 0
+        Failed: {failedCount() > 0
           ? `${failedCount()} · ${failedTests().map((test) => test.testCaseId).join(", ")}${failedCount() > failedTests().length ? ", …" : ""}`
           : "0"}
       </text>
@@ -335,18 +336,18 @@ function AnalysisDetails(props: {
         {(test) => <text fg={phaseColor(props.theme, "FAILED")}>{test.testCaseId}{test.detail ? `: ${test.detail}` : ""}</text>}
       </For>
       <text fg={phaseColor(props.theme, "WAITING_FOR_DATA")}>
-        Ожидают данные: {waitingCount() > 0
+        Waiting for data: {waitingCount() > 0
           ? `${waitingCount()} · ${waitingTests().map((test) => test.testCaseId).join(", ")}${waitingCount() > waitingTests().length ? ", …" : ""}`
           : "0"}
       </text>
-      <text fg={props.theme.text.muted}>Активны: {processingCount()} · ожидают очереди: {pendingCount()}</text>
+      <text fg={props.theme.text.muted}>Active: {processingCount()} · queued: {pendingCount()}</text>
       <text fg={props.theme.text.muted}>
-        Недостаточно данных для анализа: {insufficientDataCount() > 0
+        Insufficient data for analysis: {insufficientDataCount() > 0
           ? `${insufficientDataCount()} · ${insufficientTests().map((test) => test.testCaseId).join(", ")}${insufficientDataCount() > insufficientTests().length ? ", …" : ""}`
           : "0"}
       </text>
       <Show when={props.view.analysisError}>
-        <text fg={phaseColor(props.theme, "FAILED")}>Ошибка анализа (код): {props.view.analysisError}</text>
+        <text fg={phaseColor(props.theme, "FAILED")}>Analysis error (code): {props.view.analysisError}</text>
       </Show>
     </box>
   )
@@ -384,14 +385,14 @@ export default Plugin.define({
       commands: [
         {
           id: "tera-monitor.open",
-          title: "Открыть TERA Monitor",
+          title: "Open TERA Monitor",
           group: "TERA Monitor",
           palette: true,
           slash: { name: "tera-monitor" },
           run: () => {
             if (!context.ui.panel.open(PANEL_NAME)) {
               context.ui.toast.show({
-                message: "TERA Monitor можно открыть только в сессии OpenCode.",
+                message: "TERA Monitor can only be opened in an OpenCode session.",
                 variant: "info",
               })
             }

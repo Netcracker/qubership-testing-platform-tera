@@ -48,6 +48,16 @@ class LocalSourceAdapterTests(unittest.TestCase):
         # when TEMP is set to one.
         self.assertEqual(result.source_locator, str(source.resolve()))
 
+    def test_reads_exact_input_file_without_summary_discovery(self) -> None:
+        source = self.root / "test-case.ts"
+        source.write_text("test source", encoding="utf-8")
+
+        result = self.adapter.fetch_file(str(source))
+
+        self.assertEqual(result.source_locator, str(source.resolve()))
+        self.assertEqual(result.file_name, "test-case.ts")
+        self.assertEqual(result.content, b"test source")
+
     def test_downloads_https_summary_with_safe_snapshot_name(self) -> None:
         response = BytesIO(b'{"test_details": []}')
         response.geturl = lambda: "https://example.test/path/summary.json"  # type: ignore[method-assign]
@@ -151,6 +161,17 @@ class LocalSourceAdapterTests(unittest.TestCase):
         self.assertEqual(result.file_name, "summary.json")
         self.assertEqual(result.content, b'{"test_details": []}')
         self.assertEqual(result.source_locator, "https://example.test/summary.json")
+
+    def test_http_fetch_file_does_not_apply_summary_json_validation(self) -> None:
+        response = BytesIO(b"typescript source")
+        response.geturl = lambda: "https://example.test/TestCase.spec.ts"  # type: ignore[method-assign]
+        with patch("src.sources.adapters.build_opener") as build_opener:
+            build_opener.return_value.open.return_value.__enter__.return_value = response
+            result = HttpSourceAdapter().fetch_file("https://example.test/TestCase.spec.ts")
+
+        self.assertEqual(result.file_name, "TestCase.spec.ts")
+        self.assertEqual(result.content, b"typescript source")
+        self.assertEqual(result.source_locator, "https://example.test/TestCase.spec.ts")
 
 
 class HttpSummaryLocatorTests(unittest.TestCase):

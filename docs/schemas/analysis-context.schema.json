@@ -290,7 +290,12 @@
         "resumeFromTestCaseId": { "type": ["string", "null"] },
         "resumeFromStepId": { "type": ["string", "null"] },
         "lastResumeAt": { "type": ["string", "null"], "format": "date-time" },
-        "invalidatedSteps": { "type": "array", "items": { "type": "string" } }
+        "invalidatedSteps": { "type": "array", "items": { "type": "string" } },
+        "reportTestCaseId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Кейс адресного resume, для которого следует повторить только REPORT после ошибки его генерации."
+        }
       }
     },
     "error": {

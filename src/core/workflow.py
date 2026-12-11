@@ -527,15 +527,26 @@ class WorkflowRunner:
         analysis_id: str,
         *,
         test_case_id: str | None = None,
+        test_run_source: str | None = None,
+        test_case_source: str | None = None,
         test_description_source: str | None = None,
     ) -> dict[str, Any]:
         """Resume all pending work, or only the selected test case."""
-        if test_description_source is not None and test_case_id is None:
-            raise WorkflowError("test_case_id is required when providing a TestDescription source.")
+        provided_sources = {
+            phase: source
+            for phase, source in (
+                ("TEST_RUN", test_run_source),
+                ("TEST_CASE", test_case_source),
+                ("DESCRIPTION", test_description_source),
+            )
+            if source is not None
+        }
+        if provided_sources and test_case_id is None:
+            raise WorkflowError("test_case_id is required when providing a test input source.")
         if test_case_id is not None and not test_case_id.strip():
             raise WorkflowError("test_case_id must not be empty.")
-        if test_description_source is not None and not test_description_source.strip():
-            raise WorkflowError("TestDescription source must not be empty.")
+        if any(not source.strip() for source in provided_sources.values()):
+            raise WorkflowError("Provided test input source must not be empty.")
         try:
             SummarySourceIngestor._validate_analysis_id(analysis_id)
         except SummaryIngestionError as exc:
@@ -597,57 +608,82 @@ class WorkflowRunner:
             if selected_state is None:
                 raise WorkflowError(f"Test case '{test_case_id}' is not in the saved analysis queue.")
             if all(step.get("stepCommitted") for step in selected_state["workflow"]["steps"]):
-                raise WorkflowError(f"Test case '{test_case_id}' has no uncommitted step to resume.")
-            if test_description_source is not None:
-                description_locator = test_description_source.strip()
-                scheme = urlsplit(description_locator).scheme.casefold()
-                if scheme not in {"", "file", "http", "https"}:
-                    raise WorkflowError("TestDescription source must be a local path or HTTPS GitLab URL.")
-                if scheme == "http":
-                    raise WorkflowError("TestDescription locator must not use HTTP.")
-                if scheme == "https":
-                    configured_host = None
-                    resolver_config = getattr(self.input_resolver, "git_url", None)
-                    if isinstance(resolver_config, str):
-                        configured_host = urlsplit(resolver_config)
-                    source_host = urlsplit(description_locator)
-                    if configured_host is None or (source_host.scheme, source_host.netloc) != (
-                        configured_host.scheme,
-                        configured_host.netloc,
-                    ):
-                        raise WorkflowError("TestDescription URL must use the configured GitLab host.")
-                description_step = selected_state["workflow"]["steps"][_INPUT_PHASES.index("DESCRIPTION")]
-                if description_step.get("stepCommitted"):
-                    raise WorkflowError(
-                        f"TestDescription for test case '{test_case_id}' is already committed and cannot be replaced during resume."
-                    )
-                source = description_locator
-                if not source:
-                    raise WorkflowError("TestDescription source must not be empty.")
-                selected_test = next(test for test in tests if test["testCaseId"] == test_case_id)
-                selected_entry = selected_test["summaryEntry"]
-                selected_entry = dict(selected_entry)
-                selected_entry["testDescription"] = source
-                selected_test["summaryEntry"] = selected_entry
+                report_retry_for_case = (
+                    state.get("resume", {}).get("reportTestCaseId") == test_case_id
+                    and not state["orchestration"]["steps"][3].get("stepCommitted")
+                )
+                if not report_retry_for_case:
+                    raise WorkflowError(f"Test case '{test_case_id}' has no uncommitted step to resume.")
+            if provided_sources:
+                input_steps = {
+                    step["stepType"]: step
+                    for step in selected_state["workflow"]["steps"]
+                    if step["stepType"] in _INPUT_PHASES
+                }
+                first_uncommitted = next(
+                    (
+                        step
+                        for step in selected_state["workflow"]["steps"]
+                        if not step.get("stepCommitted")
+                    ),
+                    None,
+                )
+                first_provided_index = min(_INPUT_PHASES.index(phase) for phase in provided_sources)
+                if first_uncommitted is None or first_uncommitted["stepType"] != _INPUT_PHASES[first_provided_index]:
+                    raise WorkflowError("A provided input must match the first uncommitted input step.")
+                for phase, locator in provided_sources.items():
+                    source_locator = locator.strip()
+                    scheme = urlsplit(source_locator).scheme.casefold()
+                    if re.match(r"^[a-zA-Z]:[\\/]", source_locator):
+                        scheme = ""
+                    if scheme not in {"", "file", "http", "https"}:
+                        raise WorkflowError("Provided test input must be a local path or HTTP(S) URL.")
+                    if scheme in {"http", "https"} and not urlsplit(source_locator).netloc:
+                        raise WorkflowError("Provided test input URL is invalid.")
+                    if phase not in input_steps or input_steps[phase].get("stepCommitted"):
+                        raise WorkflowError(f"{phase} is already committed and cannot be replaced during resume.")
+                last_provided_index = max(_INPUT_PHASES.index(phase) for phase in provided_sources)
+                expected_phases = [
+                    phase
+                    for phase in _INPUT_PHASES[first_provided_index : last_provided_index + 1]
+                    if not input_steps[phase].get("stepCommitted")
+                ]
+                if list(provided_sources) != expected_phases:
+                    raise WorkflowError("Provide every consecutive uncommitted test input step in workflow order.")
         else:
             selected_state = None
 
         next_step = (
             next(
-                step
-                for step in selected_state["workflow"]["steps"]
-                if not step.get("stepCommitted")
+                (
+                    step
+                    for step in selected_state["workflow"]["steps"]
+                    if not step.get("stepCommitted")
+                ),
+                None,
             )
             if selected_state is not None
             else self._next_uncommitted_step(state)
         )
+        report_retry_for_case = (
+            test_case_id is not None
+            and state.get("resume", {}).get("reportTestCaseId") == test_case_id
+            and not state["orchestration"]["steps"][3].get("stepCommitted")
+        )
+        if report_retry_for_case:
+            next_step = state["orchestration"]["steps"][3]
         if next_step is None:
             self._validate_reusable_steps(store, state)
             return self._completed_resume_result(analysis_directory, state, store)
 
         self._validate_reusable_steps(store, state)
-        if state["orchestration"]["steps"][2]["stepCommitted"] and next_step.get("testCaseId") is not None:
+        if (
+            state["orchestration"]["steps"][2]["stepCommitted"]
+            and next_step.get("testCaseId") is not None
+        ):
             self._invalidate_publication(state)
+        if test_case_id is not None and not report_retry_for_case:
+            state["resume"].pop("reportTestCaseId", None)
         resume = state["resume"]
         resume["allowed"] = True
         resume["reason"] = "Resume starts from the first uncommitted workflow step."
@@ -711,16 +747,23 @@ class WorkflowRunner:
                 str(next_step["stepId"]),
                 test_case_id,
             )
-        description_sources = (
-            {test_case_id: test_description_source}
-            if test_case_id is not None and test_description_source is not None
-            else None
+        test_input_sources = {test_case_id: provided_sources} if test_case_id is not None and provided_sources else None
+        report_case_id = (
+            test_case_id
+            if test_case_id is not None and next_step.get("testCaseId") is not None
+            else state.get("resume", {}).get("reportTestCaseId")
+        )
+        report_retry_for_case = (
+            report_case_id is not None
+            and next_step.get("stepType") == "REPORT"
+            and state.get("resume", {}).get("reportTestCaseId") == report_case_id
         )
         result = self._run_prepared(
             prepared,
             existing_state=state,
-            selected_test_case_id=test_case_id,
-            test_description_sources=description_sources,
+            selected_test_case_id=report_case_id if report_retry_for_case else test_case_id,
+            test_input_sources=test_input_sources,
+            report_test_case_id=report_case_id,
         )
         result["resumed"] = True
         result["resumeFromStepId"] = next_step["stepId"]
@@ -743,7 +786,7 @@ class WorkflowRunner:
         state["artifacts"] = [
             artifact
             for artifact in state["artifacts"]
-            if artifact.get("artifactId") not in {"artifact-publish-step", "artifact-analysis-result", "artifact-analysis-report"}
+            if artifact.get("artifactId") not in {"artifact-publish-step", "artifact-analysis-result"}
         ]
 
     def _find_analysis_directory(self, analysis_id: str) -> Path:
@@ -1204,7 +1247,8 @@ class WorkflowRunner:
         *,
         existing_state: dict[str, Any] | None = None,
         selected_test_case_id: str | None = None,
-        test_description_sources: Mapping[str, str] | None = None,
+        test_input_sources: Mapping[str, Mapping[str, str]] | None = None,
+        report_test_case_id: str | None = None,
     ) -> dict[str, Any]:
         analysis_id = str(prepared["analysisId"])
         analysis_directory = Path(str(prepared["analysisDirectory"]))
@@ -1222,13 +1266,11 @@ class WorkflowRunner:
         now = _utc_now()
         execution_id = self._execution_id(summary, str(prepared["summaryHash"]))
         tests = self._eligible_tests(summary, analysis_id)
-        if test_description_sources:
+        if test_input_sources:
             for test in tests:
-                locator = test_description_sources.get(test["testCaseId"])
-                if locator is not None:
-                    entry = dict(test["summaryEntry"])
-                    entry["testDescription"] = locator
-                    test["summaryEntry"] = entry
+                supplied = test_input_sources.get(test["testCaseId"])
+                if supplied:
+                    test["providedInputSources"] = dict(supplied)
         _LOGGER.info("Analysis prepared with %d eligible test(s).", len(tests))
         if existing_state is None:
             state = self._initial_state(
@@ -1360,6 +1402,7 @@ class WorkflowRunner:
                         summary=summary,
                         test=test,
                         test_state=test_state,
+                        provided_sources=test.get("providedInputSources", {}),
                     )
                 except _CancellationRequested:
                     raise
@@ -1578,6 +1621,7 @@ class WorkflowRunner:
                         state=state,
                         analysis_id=analysis_id,
                         analysis_directory=analysis_directory,
+                        test_case_id=report_test_case_id,
                     )
                 except _CancellationRequested:
                     raise
@@ -1589,7 +1633,7 @@ class WorkflowRunner:
                     )
                     report = None
                     self._fail_report_step(state, "REPORT_GENERATION_FAILED")
-                    self._allow_report_resume(state)
+                    self._allow_report_resume(state, test_case_id=report_test_case_id)
                     with self.cancellation_lock:
                         self._raise_if_cancel_requested()
                         self._write_state(store, state)
@@ -1606,7 +1650,12 @@ class WorkflowRunner:
                 try:
                     with self.cancellation_lock:
                         self._raise_if_cancel_requested()
-                        report_ref = store.write_bytes("analysis_report.md", report.encode("utf-8"))
+                        report_ref = (
+                            self._next_resume_report_ref(store)
+                            if report_test_case_id is not None
+                            else "analysis_report.md"
+                        )
+                        report_ref = store.write_bytes(report_ref, report.encode("utf-8"))
                         report_step["stepStatus"] = "COMPLETED"
                         report_step["completedAt"] = _utc_now()
                         report_step["resultRef"] = "steps/step-report.json"
@@ -1614,12 +1663,17 @@ class WorkflowRunner:
                         report_step["findings"] = ["Markdown-отчёт сохранён."]
                         report_step["stepCommitted"] = True
                         store.write_json(report_step["resultRef"], report_step)
+                        report_artifact_id = (
+                            f"artifact-analysis-report-{Path(report_ref).stem.removeprefix('analysis_report_resume_')}"
+                            if report_test_case_id is not None
+                            else "artifact-analysis-report"
+                        )
                         state["artifacts"].append(
                             self._artifact(
-                                artifact_id="artifact-analysis-report",
+                                artifact_id=report_artifact_id,
                                 artifact_type="FINAL_REPORT",
                                 ref=report_ref,
-                                test_case_id=None,
+                                test_case_id=report_test_case_id,
                                 producer=report_step["stepId"],
                             )
                         )
@@ -1636,7 +1690,7 @@ class WorkflowRunner:
                         type(exc).__name__,
                     )
                     self._fail_report_step(state, "REPORT_SAVE_FAILED")
-                    self._allow_report_resume(state)
+                    self._allow_report_resume(state, test_case_id=report_test_case_id)
                     with self.cancellation_lock:
                         if self.cancel_event.is_set():
                             raise _CancellationRequested from exc
@@ -1651,6 +1705,9 @@ class WorkflowRunner:
                         error="REPORT_SAVE_FAILED",
                     )
 
+            if report_step.get("stepCommitted"):
+                state["resume"].pop("reportTestCaseId", None)
+
             try:
                 with self.cancellation_lock:
                     self._raise_if_cancel_requested()
@@ -1661,7 +1718,7 @@ class WorkflowRunner:
                     )
                     self._write_state(store, state)
                 if report_step["stepStatus"] == "FAILED":
-                    self._allow_report_resume(state)
+                    self._allow_report_resume(state, test_case_id=report_test_case_id)
                     with self.cancellation_lock:
                         self._raise_if_cancel_requested()
                         self._write_state(store, state)
@@ -1684,7 +1741,7 @@ class WorkflowRunner:
                 )
                 if report_ref:
                     self._fail_report_step(state, "REPORT_STATE_SAVE_FAILED")
-                    self._allow_report_resume(state)
+                    self._allow_report_resume(state, test_case_id=report_test_case_id)
                     report = None
                     report_ref = None
             _LOGGER.info("Analysis workflow completed.")
@@ -2207,6 +2264,7 @@ class WorkflowRunner:
         summary: Mapping[str, Any],
         test: dict[str, Any],
         test_state: dict[str, Any],
+        provided_sources: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """Получает, сохраняет и регистрирует входные файлы теста."""
         contents: dict[str, Any] = {}
@@ -2284,7 +2342,19 @@ class WorkflowRunner:
             if not callable(resolver_method):
                 raise WorkflowError(f"Input resolver does not implement {methods[phase]}().")
             try:
-                if phase == "TEST_RUN":
+                provided_locator = (provided_sources or {}).get(phase)
+                load_provided = getattr(self.input_resolver, "load_provided_input", None)
+                if provided_locator is not None:
+                    if not callable(load_provided):
+                        raise WorkflowError("Input resolver does not support explicitly provided files.")
+                    source_file = _call_logged_method(
+                        load_provided,
+                        provided_locator,
+                        phase,
+                        test["summaryEntry"],
+                        argument_names=("locator", "phase", "test"),
+                    )
+                elif phase == "TEST_RUN":
                     source_file = _call_logged_method(
                         resolver_method,
                         test["summaryEntry"],
@@ -3051,6 +3121,7 @@ class WorkflowRunner:
         state: dict[str, Any],
         analysis_id: str,
         analysis_directory: Path,
+        test_case_id: str | None = None,
     ) -> str:
         """Generate a Markdown report from the committed, schema-valid result."""
         report_step = state["orchestration"]["steps"][3]
@@ -3085,6 +3156,14 @@ class WorkflowRunner:
             raise WorkflowError("Published analysis result must be a JSON object.")
         if published_result.get("analysisId") != analysis_id:
             raise WorkflowError("Published analysis result has a different analysisId.")
+        if test_case_id is not None:
+            report_tests = [
+                item for item in published_result.get("testResults", [])
+                if item.get("testCaseId") == test_case_id
+            ]
+            if not report_tests:
+                raise WorkflowError("Published result does not contain the resumed test case.")
+            published_result = {**published_result, "testResults": report_tests}
 
         prompt_path = self.project_root / "src" / "agents" / "prompts" / _PROMPT_FILES["REPORT"]
         try:
@@ -3139,6 +3218,29 @@ class WorkflowRunner:
         raise WorkflowError("REPORT generation failed after one retry.") from last_error
 
     @staticmethod
+    def _next_resume_report_ref(store: LocalAnalysisStore) -> str:
+        """Return the next unused, analysis-local report filename for addressed resume."""
+        indices: set[int] = set()
+        candidates = [*store.analysis_directory.glob("analysis_report_resume_*.md")]
+        try:
+            state = json.loads(store.read_bytes("analysis-context.json"))
+        except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            state = {}
+        if isinstance(state, Mapping):
+            orchestration = state.get("orchestration")
+            steps = orchestration.get("steps") if isinstance(orchestration, Mapping) else None
+            report_step = steps[3] if isinstance(steps, list) and len(steps) > 3 else {}
+            report_output = report_step.get("output") if isinstance(report_step, Mapping) else None
+            report_ref = report_output.get("reportRef") if isinstance(report_output, Mapping) else None
+            if isinstance(report_ref, str):
+                candidates.append(store.analysis_directory / report_ref)
+        for path in candidates:
+            match = re.fullmatch(r"analysis_report_resume_(\d+)\.md", path.name)
+            if match:
+                indices.add(int(match.group(1)))
+        return f"analysis_report_resume_{max(indices, default=0) + 1:03d}.md"
+
+    @staticmethod
     def _fail_report_step(state: dict[str, Any], code: str) -> None:
         """Отмечает шаг отчёта как завершившийся ошибкой."""
         report_step = state["orchestration"]["steps"][3]
@@ -3154,7 +3256,7 @@ class WorkflowRunner:
         report_step["stepCommitted"] = False
 
     @staticmethod
-    def _allow_report_resume(state: dict[str, Any]) -> None:
+    def _allow_report_resume(state: dict[str, Any], *, test_case_id: str | None = None) -> None:
         """Expose the first uncommitted REPORT step as the resume point."""
         report_step = state["orchestration"]["steps"][3]
         state["resume"] = {
@@ -3165,6 +3267,8 @@ class WorkflowRunner:
             "lastResumeAt": state.get("resume", {}).get("lastResumeAt"),
             "invalidatedSteps": [],
         }
+        if test_case_id is not None:
+            state["resume"]["reportTestCaseId"] = test_case_id
 
     @staticmethod
     def _aggregate_validation(matrix: list[dict[str, Any]]) -> dict[str, Any]:

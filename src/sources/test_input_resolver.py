@@ -15,7 +15,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from src.config.config import Config
 from src.sources.adapters import (
+    HttpSourceAdapter,
     LocalSourceAdapter,
+    RetrievedSource,
     S3ObjectNotFoundError,
     S3SourceAdapter,
     SourceAdapterError,
@@ -134,6 +136,7 @@ class AllureGitLabTestInputResolver:
             config_directory.parent if config_directory.name.casefold() == "config" else config_directory
         )
         self.local_adapter = LocalSourceAdapter()
+        self.http_adapter = HttpSourceAdapter(timeout_seconds=self.timeout_seconds)
         s3_config = config.section("s3")
         verify_ssl = s3_config.get("verify_ssl", True)
         self.s3_adapter = (
@@ -149,6 +152,46 @@ class AllureGitLabTestInputResolver:
             )
         )
         self._repository_tree_cache: dict[str, list[dict[str, Any]]] = {}
+
+    def load_provided_input(
+        self,
+        locator: str,
+        phase: str,
+        test: Mapping[str, Any],
+    ) -> InputFile:
+        """Load an explicitly supplied PREPARE file from a local path or URL."""
+        if not isinstance(locator, str) or not locator.strip():
+            raise TestInputResolutionError("A non-empty source locator is required.")
+        scheme = _locator_scheme(locator)
+        if scheme in {None, "file"}:
+            retrieved = self.local_adapter.fetch_file(locator)
+        elif scheme in {"http", "https"}:
+            parsed = urlsplit(locator)
+            git_url = urlsplit(self.git_url)
+            is_configured_gitlab = (parsed.scheme, parsed.netloc) == (git_url.scheme, git_url.netloc)
+            repository_path = self._gitlab_repository_path(locator) if is_configured_gitlab else None
+            if repository_path is not None:
+                try:
+                    content = self._download_repository_file(repository_path)
+                except _GitLabPathNotFound as exc:
+                    raise TestInputResolutionError("Provided GitLab input was not found.") from exc
+                retrieved = RetrievedSource(
+                    source_locator=self._repository_web_locator(repository_path),
+                    file_name=Path(repository_path).name,
+                    content=content,
+                )
+            else:
+                retrieved = self.http_adapter.fetch_file(locator)
+        else:
+            raise TestInputResolutionError("Provided input must be a local path or HTTP(S) URL.")
+
+        if phase == "TEST_RUN":
+            report = self._parse_test_run(retrieved.content)
+            if report.get("name") != test.get("test_name"):
+                raise TestInputResolutionError("Provided TestRun does not match the selected test case.")
+        elif phase not in {"TEST_CASE", "DESCRIPTION"}:
+            raise TestInputResolutionError(f"Unsupported provided-input phase '{phase}'.")
+        return _as_input_file(retrieved.source_locator, retrieved.content)
 
     @staticmethod
     def _configured_paths(config: Config, key: str) -> list[str]:

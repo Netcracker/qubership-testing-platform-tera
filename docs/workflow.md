@@ -15,6 +15,7 @@ analysis/{YYYY-MM-DD}/{analysisId}/
   analysis-context.json
   analysis_result.json          # создаётся после PUBLISH
   analysis_report.md            # создаётся после REPORT
+  analysis_report_resume_001.md # адресный resume, отдельный отчёт выбранного кейса
   inputs/
     {имя summary-файла}
     manifest.json
@@ -137,6 +138,20 @@ PUBLISH и REPORT. Ошибки проверки checkpoint возвращают
 запуска фонового продолжения. Если сохранённый lifecycle status уже
 `IN_PROGRESS`, resume отклоняется без запуска второго workflow и возвращает
 текущий status-ответ со списком тестов.
+
+При адресном resume можно передать locators недостающих входов через
+`test_run_source`, `test_case_source` и `test_description_source`. Они могут
+указывать на локальные файлы или HTTP(S) URL; `testRunReport` проверяется на
+совпадение с выбранным тестом. Входы фиксируются как обычные snapshots и
+manifest-записи. Передавать можно несколько последовательных недостающих входов,
+начиная с первого незавершённого шага; committed шаги не заменяются.
+
+Успешный адресный resume пересобирает общий `analysis_result.json` и сохраняет
+отчёт только по выбранному кейсу в отдельном
+`analysis_report_resume_NNN.md` (начиная с `001`). Исходный `analysis_report.md`
+не изменяется. Если генерация адресного отчёта завершилась ошибкой, resume
+разрешает повторить REPORT, сохраняя идентификатор кейса для продолжения этой
+операции.
 
 ## Панель TERA Monitor в OpenCode TUI
 

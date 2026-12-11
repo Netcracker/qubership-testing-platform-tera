@@ -867,6 +867,165 @@ class WorkflowRunnerTests(unittest.TestCase):
         )
         self.assertEqual(state["resume"]["resumeFromTestCaseId"], "TC-B")
 
+    def test_addressed_resume_rejects_nonexistent_case_before_changing_state(self) -> None:
+        runner = self._runner(FakeResolver(), FakeLLM())
+        initial = runner.start(str(self.summary))
+        state_path = Path(initial["analysisDirectory"]) / "analysis-context.json"
+        original_state = state_path.read_bytes()
+
+        with self.assertRaisesRegex(WorkflowError, "is not in the saved analysis queue"):
+            runner.resume(initial["analysisId"], test_case_id="not-in-queue")
+
+        self.assertEqual(state_path.read_bytes(), original_state)
+
+    def test_addressed_resume_saves_separate_numbered_report_for_selected_case(self) -> None:
+        class MissingFirstTest(FakeResolver):
+            def __init__(self) -> None:
+                super().__init__()
+                self.missing = {"TC-A", "TC-B"}
+
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile | None:
+                if test["test_name"] in self.missing:
+                    return None
+                return super().resolve_test_run(test, summary)
+
+        resolver = MissingFirstTest()
+        llm = FakeLLM()
+        runner = self._runner(resolver, llm)
+        initial = runner.start(str(self.summary))
+        self.assertEqual(initial["status"], "WAITING_FOR_DATA")
+        analysis_directory = Path(initial["analysisDirectory"])
+        original_report = (analysis_directory / "analysis_report.md").read_bytes()
+        resolver.missing.remove("TC-A")
+        llm.text_calls.clear()
+
+        resumed = runner.resume(initial["analysisId"], test_case_id="TC-A")
+
+        report_path = analysis_directory / "analysis_report_resume_001.md"
+        self.assertTrue(report_path.is_file())
+        self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
+        self.assertEqual(
+            [item["testCaseId"] for item in llm.text_calls[-1][1]["analysisResult"]["testResults"]],
+            ["TC-A"],
+        )
+        report_artifacts = [
+            artifact
+            for artifact in json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))["artifacts"]
+            if artifact["artifactType"] == "FINAL_REPORT" and artifact["ref"].startswith("analysis_report_resume_")
+        ]
+        self.assertEqual(len(report_artifacts), 1)
+        self.assertEqual(report_artifacts[0]["testCaseId"], "TC-A")
+        self.assertEqual(resumed["status"], "WAITING_FOR_DATA")
+        resolver.missing.remove("TC-B")
+        second_resume = runner.resume(initial["analysisId"], test_case_id="TC-B")
+        self.assertEqual(second_resume["status"], "COMPLETED")
+        self.assertTrue((analysis_directory / "analysis_report_resume_002.md").is_file())
+        self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
+
+    def test_addressed_report_failure_retries_without_replacing_original_report(self) -> None:
+        class MissingFirstTest(FakeResolver):
+            def __init__(self) -> None:
+                super().__init__()
+                self.missing = True
+
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile | None:
+                if test["test_name"] == "TC-A" and self.missing:
+                    return None
+                return super().resolve_test_run(test, summary)
+
+        class FailOneReport(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.report_failures = 0
+
+            def send_text(self, prompt: str, context: Mapping[str, Any] | str) -> str:
+                if self.report_failures:
+                    self.report_failures -= 1
+                    raise ValueError("temporary report failure")
+                return super().send_text(prompt, context)
+
+        resolver = MissingFirstTest()
+        llm = FailOneReport()
+        runner = self._runner(resolver, llm)
+        initial = runner.start(str(self.summary))
+        analysis_directory = Path(initial["analysisDirectory"])
+        original_report = (analysis_directory / "analysis_report.md").read_bytes()
+        resolver.missing = False
+        llm.report_failures = 2
+
+        first_resume = runner.resume(initial["analysisId"], test_case_id="TC-A")
+        state_path = analysis_directory / "analysis-context.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertTrue(state["resume"]["allowed"])
+        self.assertEqual(state["resume"]["reportTestCaseId"], "TC-A")
+        self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
+        self.assertEqual(first_resume["status"], "COMPLETED")
+
+        retry = runner.resume(initial["analysisId"])
+
+        self.assertEqual(retry["status"], "COMPLETED")
+        self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
+        self.assertTrue((analysis_directory / "analysis_report_resume_001.md").is_file())
+        self.assertEqual(
+            [path.name for path in analysis_directory.glob("analysis_report_resume_*.md")],
+            ["analysis_report_resume_001.md"],
+        )
+
+    def test_addressed_resume_can_supply_multiple_sequential_input_files(self) -> None:
+        class MissingInputsResolver(FakeResolver):
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile | None:
+                del test, summary
+                return None
+
+            def resolve_test_case(self, test_run, test, summary):
+                del test_run, test, summary
+                raise AssertionError("Provided TestCase should be used")
+
+            def resolve_test_case_dependencies(self, test_case):
+                del test_case
+                return []
+
+            def load_provided_input(self, locator: str, phase: str, test: Mapping[str, Any]) -> InputFile:
+                self.calls.append(phase)
+                if phase == "TEST_RUN":
+                    return InputFile(locator, json.dumps({"name": test["test_name"]}).encode())
+                return InputFile(locator, f"provided {phase}".encode())
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        resolver = MissingInputsResolver()
+        llm = FakeLLM()
+        runner = self._runner(resolver, llm)
+        initial = runner.start(str(self.summary))
+
+        resumed = runner.resume(
+            initial["analysisId"],
+            test_case_id="TC-A",
+            test_run_source="C:/fixtures/run.json",
+            test_case_source="C:/fixtures/case.ts",
+            test_description_source="C:/fixtures/description.md",
+        )
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+        self.assertEqual(resolver.calls, ["TEST_RUN", "TEST_CASE", "DESCRIPTION"])
+        state = json.loads((Path(initial["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [step["stepStatus"] for step in state["tests"][0]["workflow"]["steps"][:3]],
+            ["COMPLETED", "COMPLETED", "COMPLETED"],
+        )
+
     def test_ordinary_resume_only_report_does_not_rerun_publish(self) -> None:
         llm = FailingReportLLM()
         runner = self._runner(FakeResolver(), llm)
