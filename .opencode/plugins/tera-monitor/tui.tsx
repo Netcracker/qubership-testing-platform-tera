@@ -12,6 +12,7 @@ import {
   type PhaseView,
   type TestView,
 } from "./monitor-data.ts"
+import { buildCancelArguments, buildResumeArguments, type InputPhase } from "./actions.ts"
 
 const PANEL_NAME = "tera-monitor.cli"
 const REFRESH_INTERVAL_MS = 1_000
@@ -49,7 +50,7 @@ function shortTimestamp(value: string): string {
 }
 
 function phaseLabel(phase: string): string {
-  return phase === "PREPARE" ? "PREPARE (TEST_RUN / TEST_CASE / DESCRIPTION)" : phase
+  return phase === "PREPARE" ? "PREPARE (TEST_RUN / TEST_CASE / TEST_DESCRIPTION)" : phase
 }
 
 function statusLabel(status: string): string {
@@ -203,6 +204,130 @@ function MonitorPanel(props: { panel: PanelInput }) {
     }
   }
 
+  function sendSessionCommand(name: "tera-resume" | "tera-cancel", text: string): void {
+    const sessionID = props.panel.sessionID
+    if (!sessionID) {
+      context.ui.toast.show({ message: "This panel is not attached to an active OpenCode session.", variant: "error" })
+      return
+    }
+    void context.client.session.command({ sessionID, name, text }).then(() => {
+      context.ui.toast.show({
+        message: `/${name} was sent to the current session. Sending does not confirm the operation's outcome.`,
+        variant: "info",
+      })
+    }).catch(() => {
+      context.ui.toast.show({ message: `Failed to send /${name}.`, variant: "error" })
+    })
+  }
+
+  async function chooseTest(tests: TestView[], title: string): Promise<TestView | undefined> {
+    const selected = await context.ui.dialog.select({
+      title,
+      options: tests.map((test) => ({
+        title: test.testCaseId,
+        value: test.testCaseId,
+        description: test.nextInputPhase
+          ? `Next uncommitted input: ${test.nextInputPhase}`
+          : `Status: ${statusLabel(test.status)}`,
+      })),
+    })
+    return tests.find((test) => test.testCaseId === selected)
+  }
+
+  async function provideTestInput(): Promise<void> {
+    const current = view()
+    if (!current) return
+    const candidates = current.tests.filter((test) => test.canResume && test.nextInputPhase)
+    if (candidates.length === 0) return
+    try {
+      const selected = await chooseTest(candidates, "Select a test to provide input")
+      if (!selected?.nextInputPhase) return
+      const inputTitles: Record<InputPhase, string> = {
+        TEST_RUN: "TestRun",
+        TEST_CASE: "TestCase",
+        TEST_DESCRIPTION: "TestDescription",
+      }
+      const source = await context.ui.dialog.prompt({
+        title: `Locator for ${inputTitles[selected.nextInputPhase]}`,
+        placeholder: "Local path or HTTP(S) URL",
+      })
+      if (source === undefined || !source.trim()) return
+      if (/[\r\n]/.test(source)) {
+        context.ui.toast.show({ message: "The locator must not contain line breaks.", variant: "error" })
+        return
+      }
+      sendSessionCommand(
+        "tera-resume",
+        buildResumeArguments(current.analysisId, selected.testCaseId, {
+          phase: selected.nextInputPhase,
+          source: source.trim(),
+        }),
+      )
+    } catch {
+      context.ui.toast.show({ message: "Failed to prepare the resume command.", variant: "error" })
+    }
+  }
+
+  async function chooseAddressedResume(): Promise<void> {
+    const current = view()
+    if (!current) return
+    const candidates = current.tests.filter((test) => test.canResume)
+    if (candidates.length === 0) return
+    try {
+      const selected = await chooseTest(candidates, "Select a test for addressed resume")
+      if (!selected) return
+      sendSessionCommand("tera-resume", buildResumeArguments(current.analysisId, selected.testCaseId))
+    } catch {
+      context.ui.toast.show({ message: "Failed to prepare the resume command.", variant: "error" })
+    }
+  }
+
+  async function cancelAnalysis(): Promise<void> {
+    const current = view()
+    if (!current || current.analysisStatus !== "IN_PROGRESS") return
+    const confirmed = await context.ui.dialog.confirm({
+      title: "Cancel this TERA analysis?",
+      message: `A cancellation command will be sent for analysis ${current.analysisId}. OpenCode will show the actual command result.`,
+      label: { confirm: "Send command", cancel: "Keep running" },
+    })
+    if (!confirmed) return
+    sendSessionCommand("tera-cancel", buildCancelArguments(current.analysisId))
+  }
+
+  async function openActions(): Promise<void> {
+    const current = view()
+    if (!current) return
+    const actions: Array<{ title: string; value: string; description?: string }> = []
+    const canResume = current.resumeAllowed && current.analysisStatus !== "IN_PROGRESS"
+    if (canResume) {
+      actions.push({ title: "Resume entire analysis", value: "resume-all" })
+      if (current.tests.some((test) => test.canResume)) {
+        actions.push({ title: "Resume a single test", value: "resume-test" })
+      }
+      if (current.tests.some((test) => test.canResume && test.nextInputPhase)) {
+        actions.push({ title: "Provide test input", value: "provide-input" })
+      }
+    }
+    if (current.analysisStatus === "IN_PROGRESS") {
+      actions.push({ title: "Cancel analysis…", value: "cancel" })
+    }
+    if (actions.length === 0) {
+      context.ui.toast.show({ message: "No actions are available for the current analysis state.", variant: "info" })
+      return
+    }
+    const selected = await context.ui.dialog.select({ title: "TERA Monitor actions", options: actions })
+    if (!selected) return
+    if (selected === "resume-all") {
+      sendSessionCommand("tera-resume", buildResumeArguments(current.analysisId))
+    } else if (selected === "resume-test") {
+      await chooseAddressedResume()
+    } else if (selected === "provide-input") {
+      await provideTestInput()
+    } else if (selected === "cancel") {
+      await cancelAnalysis()
+    }
+  }
+
   context.keymap.layer(() => ({
     mode: "global",
     priority: 20,
@@ -214,6 +339,15 @@ function MonitorPanel(props: { panel: PanelInput }) {
         bind: "s",
         enabled: () => props.panel.focused,
         run: () => void chooseAnalysis(),
+      },
+      {
+        id: "tera-monitor.actions",
+        title: "TERA Monitor: Analysis actions",
+        group: "TERA Monitor",
+        bind: "a",
+        palette: true,
+        enabled: () => props.panel.focused && view() !== undefined,
+        run: () => void openActions(),
       },
       {
         id: "tera-monitor.refresh",
@@ -251,9 +385,9 @@ function MonitorPanel(props: { panel: PanelInput }) {
         <text fg={context.theme.text.muted}>{message()}</text>
       </Show>
       <Show when={references().length > 1 || selectedId()}>
-        <text fg={context.theme.text.muted}>s — select analysis · r — refresh · Esc — close</text>
+        <text fg={context.theme.text.muted}>s — select analysis · a — actions · r — refresh · Esc — close</text>
       </Show>
-      <Show when={references().length > 1}>
+      <Show when={references().length > 1 && !selectedId()}>
         <For each={references()}>
           {(reference) => (
             <text fg={reference.analysisId === selectedId() ? context.theme.text.base : context.theme.text.muted}>

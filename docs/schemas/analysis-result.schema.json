@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "analysis-result.schema.json",
   "title": "TERA Analysis Result",
-  "description": "Контракт полного объекта analysis_result.json. LLM формирует объект на шаге PUBLISH из сохранённых результатов; Python Core проверяет и публикует его без изменения содержимого. Root COMPLETED означает, что обработка очереди завершена, и допускает отдельные testResults[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного per-test Self-check (D1 §9, §13; D2 §14.1).",
+  "description": "Контракт полного объекта analysis_result.json. На шаге PUBLISH LLM формирует результат по сохранённым данным и получает от Python Core analysisId и analysisDate; Core проверяет соответствие этих идентификаторов и публикует результат. Root COMPLETED означает, что обработка очереди завершена, и допускает отдельные testResults[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного per-test Self-check (D1 §9, §13; D2 §14.1).",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "analysisId",
+    "analysisDate",
     "testRunExecutionId",
     "analysisStatus",
     "tasks",
@@ -25,6 +26,12 @@
       "type": "string",
       "minLength": 1,
       "description": "Идентификатор анализа; один на диагностику summary-test-run-report (DEC-008, DEC-021, DEC-023)."
+    },
+    "analysisDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Дата анализа в формате YYYY-MM-DD, соответствующая датированному каталогу анализа; задаётся Python Core и включается в контекст PUBLISH."
     },
     "testRunExecutionId": {
       "type": "string",

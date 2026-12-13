@@ -21,6 +21,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
+from jinja2 import TemplateError
+from src.agents.report_renderer import render_analysis_report
 from src.agents.llm_client import LLMClient
 from src.config.config import Config
 from src.core.source_ingestion import SummaryIngestionError, SummarySourceIngestor
@@ -52,13 +54,11 @@ _PROMPT_FILES = {
     "ANALYZE_EXECUTION": "analyze_execution.md",
     "CLASSIFY_FAILURE": "classify_failure.md",
     "PUBLISH": "publish.md",
-    "REPORT": "report.md",
 }
 _PROMPT_FILES_WITHOUT_TEST_DESCRIPTION = {
     "ANALYZE_EXECUTION": "analyze_execution_without_description.md",
     "CLASSIFY_FAILURE": "classify_failure_without_description.md",
 }
-_REPORT_ATTEMPTS = 2
 _SENSITIVE_DEBUG_KEYS = (
     "access_key",
     "api_key",
@@ -1595,6 +1595,7 @@ class WorkflowRunner:
                     tests=publish_tests,
                     execution_id=execution_id,
                     analysis_id=analysis_id,
+                    analysis_date=analysis_directory.parent.name,
                     target_status=target_status,
                 )
                 result_ref = "analysis_result.json"
@@ -3163,10 +3164,10 @@ class WorkflowRunner:
         self._write_state(store, state)
         self._emit_event(
             WorkflowEventType.PHASE_STARTED,
-            "Начата генерация Markdown-отчёта.",
+            "Начато формирование Markdown-отчёта.",
             phase="REPORT",
             analysis_id=analysis_id,
-            next_step="Проверить analysis_result.json и сформировать отчёт",
+            next_step="Проверить analysis_result.json и сформировать отчёт через шаблон",
         )
 
         try:
@@ -3179,6 +3180,8 @@ class WorkflowRunner:
             raise WorkflowError("Published analysis result must be a JSON object.")
         if published_result.get("analysisId") != analysis_id:
             raise WorkflowError("Published analysis result has a different analysisId.")
+        if published_result.get("analysisDate") != analysis_directory.parent.name:
+            raise WorkflowError("Published analysis result has a different analysisDate.")
         if test_case_id is not None:
             report_tests = [
                 item for item in published_result.get("testResults", [])
@@ -3188,57 +3191,15 @@ class WorkflowRunner:
                 raise WorkflowError("Published result does not contain the resumed test case.")
             published_result = {**published_result, "testResults": report_tests}
 
-        prompt_path = self.project_root / "src" / "agents" / "prompts" / _PROMPT_FILES["REPORT"]
         try:
-            prompt = prompt_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise WorkflowError("Cannot read the REPORT prompt.") from exc
-
-        if self.llm_client is None:
-            try:
-                self.llm_client = LLMClient()
-            except Exception as exc:
-                raise WorkflowError("Cannot initialize LLM client for REPORT.") from exc
-        context = {
-            "analysisId": analysis_id,
-            "analysisDate": analysis_directory.parent.name,
-            "analysisResult": published_result,
-        }
-        self._emit_event(
-            WorkflowEventType.LLM_REQUEST_STARTED,
-            "Отправляется запрос REPORT к LLM.",
-            phase="REPORT",
-            analysis_id=analysis_id,
-        )
-        last_error: Exception | None = None
-        for attempt in range(_REPORT_ATTEMPTS):
-            try:
-                self._raise_if_cancel_requested()
-                report = self.llm_client.send_text(prompt, context)
-                self._raise_if_cancel_requested()
-                if not isinstance(report, str) or not _is_markdown_report(report):
-                    raise ValueError("LLM response does not contain the required Markdown report.")
-                self._emit_event(
-                    WorkflowEventType.LLM_RESPONSE_RECEIVED,
-                    "Ответ REPORT получен и проверен.",
-                    phase="REPORT",
-                    analysis_id=analysis_id,
-                )
-                return report.rstrip() + "\n"
-            except _CancellationRequested:
-                raise
-            # REPORT failure is logged and the JSON result is kept
-            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-                last_error = exc
-                if attempt + 1 < _REPORT_ATTEMPTS:
-                    _LOGGER.warning(
-                        "REPORT generation attempt failed (%s); retrying once.",
-                        type(exc).__name__,
-                    )
-        assert last_error is not None
-        if last_error is None:
-            raise WorkflowError("REPORT generation failed after one retry.")
-        raise WorkflowError("REPORT generation failed after one retry.") from last_error
+            self._raise_if_cancel_requested()
+            report = render_analysis_report(published_result)
+            self._raise_if_cancel_requested()
+        except (OSError, ValueError, TypeError, KeyError, TemplateError) as exc:
+            raise WorkflowError("REPORT rendering failed.") from exc
+        if not _is_markdown_report(report):
+            raise WorkflowError("Rendered REPORT does not contain the required Markdown structure.")
+        return report
 
     @staticmethod
     def _next_resume_report_ref(store: LocalAnalysisStore) -> str:
@@ -3330,6 +3291,7 @@ class WorkflowRunner:
         tests: list[dict[str, Any]],
         execution_id: str,
         analysis_id: str,
+        analysis_date: str,
         target_status: str = "COMPLETED",
     ) -> dict[str, Any]:
         """Публикует агрегированный итог анализа через LLM-фазу PUBLISH."""
@@ -3374,6 +3336,7 @@ class WorkflowRunner:
         )
         context = {
             "analysisId": analysis_id,
+            "analysisDate": analysis_date,
             "testRunExecutionId": execution_id,
             "targetAnalysisStatus": target_status,
             "committedResults": [test["committedResult"] for test in tests if test.get("committedResult") is not None],
@@ -3407,6 +3370,9 @@ class WorkflowRunner:
             raise WorkflowError("PUBLISH returned a different analysisId.")
         if result.get("testRunExecutionId") != execution_id:
             raise WorkflowError("PUBLISH returned a different testRunExecutionId.")
+        if result.get("analysisDate") != analysis_date:
+            raise WorkflowError("PUBLISH returned a different analysisDate.")
+        _validate_schema(result, "analysis-result.schema.json", self._registry)
         if result.get("analysisStatus") != target_status:
             raise WorkflowError(f"PUBLISH did not return the requested {target_status} status.")
         expected_ids = [test["testCaseId"] for test in tests]

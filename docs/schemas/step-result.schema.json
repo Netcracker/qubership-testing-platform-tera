@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "step-result.schema.json",
   "title": "TERA Step Result",
-  "description": "Схема файла steps/step-XXX.json и элемента tests[].workflow.steps[] / orchestration.steps[] в analysis-context.json. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный LLM и провалидированный Core согласно D1 §9/§13 и D2 §14.1/§14.5/§14.7 п.10; root COMPLETED допускает per-test INSUFFICIENT_DATA после провала Self-check при продолжении и завершении очереди. DEC-030, DEC-034.",
+  "description": "Схема файла steps/step-XXX.json и элемента tests[].workflow.steps[] / orchestration.steps[] в analysis-context.json. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный на шаге PUBLISH и провалидированный Core согласно D1 §9/§13 и D2 §14.1/§14.5/§14.7 п.10; root COMPLETED допускает per-test INSUFFICIENT_DATA после провала Self-check при продолжении и завершении очереди. DEC-030, DEC-034.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -93,7 +93,7 @@
     },
     "output": {
       "type": "object",
-      "description": "Структурированный результат шага. Для завершённых LLM-этапов структура output определяется схемой соответствующего stepType; для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный LLM; Core валидирует его и публикует без самостоятельного изменения содержимого.",
+      "description": "Структурированный результат шага. Для завершённых LLM-этапов структура output определяется схемой соответствующего stepType; для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный на PUBLISH; Core валидирует его и публикует без самостоятельного изменения содержимого.",
       "additionalProperties": true
     },
     "evidenceRefs": {
@@ -228,7 +228,7 @@
       }
     },
     {
-      "description": "Структурированный результат шага. Состав зависит от stepType; для завершённых LLM-этапов структура output ограничена условными схемами ниже. Для пропущенного VALIDATE_TEST_CASE при включённой настройке отсутствующего TestDescription output содержит пустую matrix. Для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH сохраняется полный объект analysisResult, сформированный LLM; Core валидирует его и публикует без изменения содержимого.",
+      "description": "Структурированный результат шага. Состав зависит от stepType; для завершённых LLM-этапов структура output ограничена условными схемами ниже. Для пропущенного VALIDATE_TEST_CASE при включённой настройке отсутствующего TestDescription output содержит пустую matrix. Для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH сохраняется полный объект analysisResult, сформированный на PUBLISH; Core валидирует его и публикует без изменения содержимого.",
       "if": {
         "properties": {
           "stepType": {

@@ -12,6 +12,7 @@ const OTHER_ID = "32345678-1234-5678-1234-567812345678"
 function testState(testCaseId, analysisStatus, steps = [], executionOrder = 1) {
   const workflowSteps = steps.map((item) => ({
     ...item,
+    stepCommitted: item.stepCommitted ?? ["COMPLETED", "SKIPPED"].includes(item.stepStatus),
     stepId: `step-${String(executionOrder).padStart(4, "0")}-${item.stepType.toLowerCase()}`,
   }))
   const currentStep = workflowSteps.find((item) =>
@@ -61,6 +62,14 @@ function state(analysisId, tests, overrides = {}) {
       activeStepId: activeTest?.progress.currentStepId ?? null,
       lastCompletedStepId: null,
     },
+    resume: {
+      allowed: false,
+      reason: null,
+      resumeFromTestCaseId: null,
+      resumeFromStepId: null,
+      lastResumeAt: null,
+      invalidatedSteps: [],
+    },
     orchestration: {
       steps: [
         step("PREPARE_SUMMARY", "COMPLETED", "step-prepare-summary"),
@@ -100,7 +109,7 @@ test("projects counts, current phase, waiting state, and only matching Bridge ev
     testState("active-test", "IN_PROGRESS", [
       step("TEST_RUN", "COMPLETED"),
       step("TEST_CASE", "WAITING_FOR_DATA"),
-      step("DESCRIPTION", "PENDING"),
+      step("TEST_DESCRIPTION", "PENDING"),
       step("VALIDATE_TEST_CASE", "PENDING"),
       step("ANALYZE_EXECUTION", "PENDING"),
       step("CLASSIFY_FAILURE", "PENDING"),
@@ -142,6 +151,42 @@ test("projects counts, current phase, waiting state, and only matching Bridge ev
   assert.equal("message" in view, false)
 })
 
+test("exposes resume eligibility and only the first uncommitted input phase", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const waiting = testState("waiting-test", "IN_PROGRESS", [
+    step("TEST_RUN", "COMPLETED"),
+    step("TEST_CASE", "WAITING_FOR_DATA"),
+    step("TEST_DESCRIPTION", "PENDING"),
+  ])
+  const failed = testState("failed-test", "FAILED", [
+    step("TEST_RUN", "COMPLETED"),
+    step("TEST_CASE", "COMPLETED"),
+    step("TEST_DESCRIPTION", "COMPLETED"),
+    step("VALIDATE_TEST_CASE", "FAILED"),
+  ], 2)
+  const value = state(DATED_ID, [waiting, failed], {
+    status: "WAITING_FOR_DATA",
+    resume: {
+      allowed: true,
+      reason: "Inputs are missing",
+      resumeFromTestCaseId: "waiting-test",
+      resumeFromStepId: "waiting-test-case",
+      lastResumeAt: null,
+      invalidatedSteps: [],
+    },
+  })
+  await writeState(path.join(root, DATED_ID), value)
+
+  const [reference] = await listAnalyses(root)
+  const view = await readAnalysisSnapshot(root, reference)
+  assert.equal(view?.resumeAllowed, true)
+  assert.equal(view?.tests[0].canResume, true)
+  assert.equal(view?.tests[0].nextInputPhase, "TEST_CASE")
+  assert.equal(view?.tests[1].canResume, true)
+  assert.equal(view?.tests[1].nextInputPhase, undefined)
+})
+
 test("uses currentStepId instead of resume checkpoint and preserves insufficient-data status", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -149,7 +194,7 @@ test("uses currentStepId instead of resume checkpoint and preserves insufficient
     testState("active-test", "IN_PROGRESS", [
       step("TEST_RUN", "COMPLETED"),
       step("TEST_CASE", "COMPLETED"),
-      step("DESCRIPTION", "COMPLETED"),
+      step("TEST_DESCRIPTION", "COMPLETED"),
       step("VALIDATE_TEST_CASE", "COMPLETED", "step-0001-validate_test_case"),
       step("ANALYZE_EXECUTION", "PENDING", "step-0001-analyze_execution"),
       step("CLASSIFY_FAILURE", "IN_PROGRESS", "step-0001-classify_failure"),
@@ -208,7 +253,7 @@ test("renders completed test phases while PUBLISH is active", async (t) => {
   const tests = [testState("completed-test", "COMPLETED", [
     step("TEST_RUN", "COMPLETED", "step-0001-test_run"),
     step("TEST_CASE", "COMPLETED", "step-0001-test_case"),
-    step("DESCRIPTION", "COMPLETED", "step-0001-description"),
+    step("TEST_DESCRIPTION", "COMPLETED", "step-0001-description"),
     step("VALIDATE_TEST_CASE", "COMPLETED", "step-0001-validate_test_case"),
     step("ANALYZE_EXECUTION", "COMPLETED", "step-0001-analyze_execution"),
     step("CLASSIFY_FAILURE", "COMPLETED", "step-0001-classify_failure"),
@@ -370,7 +415,7 @@ test("projects SKIPPED description and validation steps while treating PREPARE a
   const skipped = testState("skipped-description-test", "COMPLETED", [
     step("TEST_RUN", "COMPLETED", "step-0001-test_run"),
     step("TEST_CASE", "COMPLETED", "step-0001-test_case"),
-    step("DESCRIPTION", "SKIPPED", "step-0001-description"),
+    step("TEST_DESCRIPTION", "SKIPPED", "step-0001-description"),
     step("VALIDATE_TEST_CASE", "SKIPPED", "step-0001-validate_test_case"),
     step("ANALYZE_EXECUTION", "COMPLETED", "step-0001-analyze_execution"),
     step("CLASSIFY_FAILURE", "COMPLETED", "step-0001-classify_failure"),
@@ -418,7 +463,7 @@ test("uses the checkpoint phase when currentStepId is absent after a failed step
   const failed = testState("failed-test", "FAILED", [
     step("TEST_RUN", "COMPLETED", "step-0001-test_run"),
     step("TEST_CASE", "COMPLETED", "step-0001-test_case"),
-    step("DESCRIPTION", "COMPLETED", "step-0001-description"),
+    step("TEST_DESCRIPTION", "COMPLETED", "step-0001-description"),
     step("VALIDATE_TEST_CASE", "FAILED", "step-0001-validate_test_case"),
   ])
   failed.progress.currentStepId = null

@@ -60,10 +60,10 @@ flowchart TD
     P --> Q
     Q --> R["Сохранить analysis_result.json, шаг PUBLISH и состояние"]
     R --> S["Результат анализа сохранён среди артефактов"]
-    S --> RP["REPORT: проверить опубликованный результат; один текстовый вызов LLM"]
-    RP --> RPV{"Markdown-отчёт содержит заголовок и таблицу?"}
+    S --> RP["REPORT: проверить результат и сформировать Markdown через Jinja2"]
+    RP --> RPV{"Шаблон сформирован и содержит заголовок и таблицу?"}
     RPV -- Да --> RPO["Сохранить analysis_report.md, шаг REPORT и артефакт FINAL_REPORT"]
-    RPV -- "Нет после одной повторной попытки" --> RPF["Отметить step-report как FAILED; сохранить analysis_result.json и разрешить resume"]
+    RPV -- Нет --> RPF["Отметить step-report как FAILED; сохранить analysis_result.json и разрешить resume"]
     RPO --> DONE["АНАЛИЗ ЗАВЕРШЁН"]
     RPF --> DONE
 
@@ -169,18 +169,17 @@ sequenceDiagram
 
     Core->>LLM: Вызвать PUBLISH с завершёнными и уже начатыми результатами и целевым lifecycle status
     LLM-->>Core: Полный analysisResult
-    Core->>Core: Проверить схему результата и порядок очереди
+    Core->>Core: Проверить схему, идентификаторы анализа и порядок очереди
     Core->>Store: Сохранить шаг PUBLISH, analysis_result.json и итоговое состояние
     Core-->>Events: Завершён этап PUBLISH
     Events-->>Reporter: Показать событие
-    Core->>Store: Прочитать и повторно проверить analysis_result.json (схема + analysisId)
-    Core->>LLM: Prompt REPORT (analysisId, analysisDate, analysisResult)
-    LLM-->>Core: Markdown-отчёт, не более двух попыток
+    Core->>Store: Прочитать и повторно проверить analysis_result.json (схема + analysisId + analysisDate)
+    Core->>Core: Сформировать Markdown через Jinja2 по полям JSON
     alt Отчёт сформирован и сохранён
         Core->>Store: Сохранить analysis_report.md, зафиксировать REPORT, добавить артефакт FINAL_REPORT
         Core-->>Events: Завершён этап REPORT
     else Отчёт недоступен
-        Note over Core,LLM: step-report получает FAILED; analysis_result.json остаётся зафиксированным; resume может повторить REPORT
+        Note over Core: step-report получает FAILED; analysis_result.json остаётся зафиксированным; resume может повторить REPORT
         Core-->>Events: Этап REPORT завершился ошибкой
     end
     Events-->>Reporter: Показать событие
@@ -221,13 +220,12 @@ sequenceDiagram
   Ошибка одного кейса не останавливает очередь; ошибки checkpoint, manifest,
   snapshots и записи состояния остаются фатальными.
 - `REPORT` выполняется после `PUBLISH`, повторно проверяет опубликованный
-  `analysis_result.json` по схеме и `analysisId`, затем запрашивает у LLM Markdown-
-  отчёт максимум в двух попытках. При ошибке REPORT (`REPORT_GENERATION_FAILED`,
+  `analysis_result.json` по схеме, `analysisId` и `analysisDate`, затем формирует
+  Markdown-отчёт через Jinja2 без вызова LLM. При ошибке REPORT (`REPORT_GENERATION_FAILED`,
   `REPORT_SAVE_FAILED`, `REPORT_STATE_SAVE_FAILED`) только `step-report` получает
   статус FAILED; опубликованный результат остаётся зафиксированным, а `resume`
   может повторить REPORT. Lifecycle-статус анализа остаётся `COMPLETED`. JSON-схемы
-  отчёта нет: его структуру задаёт `src/agents/prompts/report.md` и минимальная
-  проверка заголовка и таблицы.
+  отчёта нет: его структуру задаёт Jinja2-шаблон `src/agents/templates/analysis_report.md.j2`.
 - Если обязательные входные данные отсутствуют, workflow сохраняет
   `WAITING_FOR_DATA` на шаге кейса и продолжает проверять остальные кейсы; для
   ожидающего кейса вызовы LLM не выполняются. После прохода очереди PUBLISH
@@ -256,14 +254,19 @@ sequenceDiagram
   незавершённого шага и останавливается до следующего шага. Фиксация ответа и
   принятие cancel синхронизированы; уже committed результаты и checkpoint
   сохраняются, а resume использует первый незакоммиченный шаг.
-- TERA Monitor является отдельной read-only TUI-панелью: состояние и checkpoint
-  читаются из `analysis-context.json`; из `workflow-events.jsonl` читаются только
+- TERA Monitor является отдельной TUI-панелью: состояние и checkpoint читаются из
+  `analysis-context.json`; из `workflow-events.jsonl` читаются только
   метаданные последнего события (не более 64 KiB с конца) по совпадающему
   `analysisId` и исключительно для обнаружения новой revision. Ревизия state
   файла независимо обнаруживает обновление snapshot. Общий Progress Tool state,
   события OpenCode, MCP progress, сообщения сессии и содержимое событий LLM
-  панелью не используются. Закрытие панели останавливает только её периодическое
-  чтение.
+  панелью не используются для статуса. По запросу пользователя панель отправляет
+  существующие `/tera-resume` и `/tera-cancel` в текущую сессию OpenCode; MCP
+  напрямую не вызывается. Отправка slash-команды не является подтверждением
+  операции; результат определяют существующая процедура и Python Core. Resume
+  доступен по `resume.allowed`, адресные кейсы и входные шаги выбираются из
+  checkpoint, а перед cancel показывается подтверждение. Закрытие панели
+  останавливает только её периодическое чтение.
 - `analysis-context.json` — сгенерированные данные, проверяемые по
   `docs/schemas/analysis-context.schema.json`; файл схемы не генерируется и не
   изменяется при запуске workflow.

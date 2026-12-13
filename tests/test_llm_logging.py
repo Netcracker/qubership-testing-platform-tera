@@ -137,6 +137,7 @@ def test_publish_response_format_retains_full_output_contract() -> None:
     assert "testResults" in result_schema["properties"]
     assert "tasks" in result_schema["properties"]
     assert "analysisStatus" in result_schema["properties"]
+    assert "analysisDate" in result_schema["required"]
     assert result_schema["additionalProperties"] is False
     assert result_schema["properties"]["tasks"]["items"]["additionalProperties"] is False
 
@@ -169,6 +170,7 @@ def test_publish_response_is_still_checked_against_full_project_contract() -> No
             "analysisResult": {
                 "schemaVersion": "1.0",
                 "analysisId": "analysis-1",
+                "analysisDate": "2026-12-13",
                 "testRunExecutionId": "run-1",
                 "analysisStatus": "COMPLETED",
                 "tasks": [],
@@ -255,6 +257,7 @@ def test_publish_retries_once_with_schema_errors_and_keeps_strict_format() -> No
             "analysisResult": {
                 "schemaVersion": "1.0",
                 "analysisId": "analysis-1",
+                "analysisDate": "2026-12-13",
                 "testRunExecutionId": "run-1",
                 "analysisStatus": "COMPLETED",
                 "tasks": [],
@@ -278,7 +281,7 @@ def test_publish_retries_once_with_schema_errors_and_keeps_strict_format() -> No
 
     result = llm.send(
         "publish prompt",
-        {"analysisId": "analysis-1"},
+        {"analysisId": "analysis-1", "analysisDate": "2026-12-13"},
         step_type="PUBLISH",
     )
 

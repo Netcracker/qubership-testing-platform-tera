@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "step-response.schema.json",
   "title": "TERA Step Response (Agent Layer → Python Core)",
-  "description": "Контракт файла steps/step-XXX.response.json: результат LLM-этапа, который Agent Layer возвращает Python Core. Создаёт Agent Layer; валидирует Python Core. Для PUBLISH output.analysisResult содержит весь объект будущего analysis_result.json.",
+  "description": "Legacy-контракт файла steps/step-XXX.response.json: исторический результат LLM-этапа Agent Layer. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json.",
   "type": "object",
   "additionalProperties": false,
   "required": ["stepId", "stepType", "output", "evidenceRefs", "missingInformation", "error"],

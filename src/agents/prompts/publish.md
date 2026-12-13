@@ -7,13 +7,14 @@
 
 ## Вход
 
-Python Core передаёт подготовленный контекст с `analysisId`, `testRunExecutionId`, `targetAnalysisStatus`, committed-результатами тестов и runs в
+Python Core передаёт подготовленный контекст с `analysisId`, `analysisDate`, `testRunExecutionId`, `targetAnalysisStatus`, committed-результатами тестов и runs в
 порядке очереди, evidence, validation, diagnosis, missing information, подготовленными задачами и актуальными результатами уже выполненных side-effect
 операций. Внутренние refs заранее разрешены Python Core. Используй только переданное содержимое; не открывай файлы или refs и не обращайся к MCP.
 
 ## Правила формирования
 
-1. Сформируй полный объект по `docs/schemas/analysis-result.schema.json`. `analysisStatus` должен совпадать с `targetAnalysisStatus`; сохраняй
+1. Сформируй полный объект по `docs/schemas/analysis-result.schema.json`. Поле `analysisDate` должно точно совпадать со значением `analysisDate` из контекста;
+   `analysisStatus` должен совпадать с `targetAnalysisStatus`; сохраняй
    идентификаторы, порядок очереди и committed-факты.
 2. Сохраняй per-test validation, diagnosis, evidence, missing information и runs без пересчёта, если они переданы во входном контексте. Не меняй
    `validation.status`/`coverage`, не подменяй diagnosis и не создавай evidence.
@@ -45,6 +46,7 @@ Python Core передаёт подготовленный контекст с `a
     "analysisResult": {
       "schemaVersion": "1.0",
       "analysisId": "<analysisId>",
+      "analysisDate": "<analysisDate>",
       "testRunExecutionId": "<testRunExecutionId>",
       "analysisStatus": "<targetAnalysisStatus>",
       "tasks": [],

@@ -13,6 +13,7 @@
     "analysisResult": {
       "schemaVersion": "1.0",
       "analysisId": "analysis-789",
+      "analysisDate": "2026-11-05",
       "testRunExecutionId": "exec-123",
       "analysisStatus": "COMPLETED",
       "tasks": [],

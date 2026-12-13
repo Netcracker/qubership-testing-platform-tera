@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "step-request.schema.json",
   "title": "TERA Step Request (Python Core → Agent Layer)",
-  "description": "Контракт файла steps/step-XXX.request.json: входные данные LLM-этапа, которые Python Core передаёт Agent Layer. Создаёт Python Core; читает Agent Layer. PUBLISH передаёт сохранённые результаты завершённого анализа для формирования полного analysis_result.json.",
+  "description": "Legacy-контракт файла steps/step-XXX.request.json для исторической передачи Agent Layer. Прямой PUBLISH-контекст Python Core также содержит analysisDate из датированного каталога анализа.",
   "type": "object",
   "additionalProperties": false,
   "required": ["stepId", "stepType", "testCaseId", "inputRefs", "context"],
@@ -40,9 +40,10 @@
         "properties": {
           "testCaseId": { "type": "null" },
           "context": {
-            "required": ["analysisId", "testRunExecutionId", "targetAnalysisStatus", "committedResults", "currentState"],
+            "required": ["analysisId", "analysisDate", "testRunExecutionId", "targetAnalysisStatus", "committedResults", "currentState"],
             "properties": {
               "analysisId": { "type": "string", "minLength": 1 },
+              "analysisDate": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
               "testRunExecutionId": { "type": "string", "minLength": 1 },
               "targetAnalysisStatus": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "PARTIAL", "WAITING_FOR_DATA", "WAITING_FOR_LLM", "INSUFFICIENT_DATA", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"] },
               "committedResults": {

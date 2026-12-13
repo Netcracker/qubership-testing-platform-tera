@@ -1,0 +1,54 @@
+{% macro status_badge(value) -%}
+{%- set status = (value | default('UNKNOWN', true) | string | upper) -%}
+{%- if status in ['COMPLETED', 'PASSED', 'SUCCESS', 'SUCCEEDED'] -%}
+<span style="display:inline-block; padding:2px 8px; border-radius:999px; background-color:#dcfce7; color:#166534; font-weight:600; font-size:0.85em;">{{ status }}</span>
+{%- elif status in ['FAILED', 'ERROR', 'NOT_PERFORMED', 'REJECTED', 'CANCELLED'] -%}
+<span style="display:inline-block; padding:2px 8px; border-radius:999px; background-color:#fee2e2; color:#991b1b; font-weight:600; font-size:0.85em;">{{ status }}</span>
+{%- elif status in ['UNKNOWN', 'NOT_STARTED', 'SKIPPED', 'PENDING', ''] -%}
+<span style="display:inline-block; padding:2px 8px; border-radius:999px; background-color:#e5e7eb; color:#374151; font-weight:600; font-size:0.85em;">{{ status if status else 'UNKNOWN' }}</span>
+{%- else -%}
+<span style="display:inline-block; padding:2px 8px; border-radius:999px; background-color:#dbeafe; color:#1e40af; font-weight:600; font-size:0.85em;">{{ status }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+# TERA Analysis Report — {{ analysis_id }} — {{ analysis_date }}
+
+**Analysis status:** `{{ analysis_status }}`
+**Total tests:** {{ test_count }}
+
+## 1. Summary
+
+| Test case | Analysis status | Validation status | Failure category |
+|---|---|---|---|
+{% for test in test_results -%}
+| {{ test.test_case_id | default('—', true) }} | {{ status_badge(test.analysis_status) }} | {{ status_badge(test.validation_status) }} | {{ test.failure_category | default('—', true) }} |
+{% endfor %}
+
+---
+
+## 2. Test analysis details
+
+{% for test in test_results %}
+### {{ loop.index }}. {{ test.test_case_id | default('Unnamed test', true) }}
+
+| Property | Value |
+|---|---|
+| Analysis status | {{ status_badge(test.analysis_status) }} |
+| Validation status | {{ status_badge(test.validation_status) }} |
+| Failure category | `{{ test.failure_category | default('—', true) }}` |
+
+#### Cause
+
+{{ test.cause | default('Not established.', true) }}
+
+#### Alternative hypotheses
+
+{{ test.alternative_hypotheses | default('None identified.', true) }}
+
+#### Recommendations
+
+{{ test.recommendations | default('No recommendations available.', true) }}
+
+---
+
+{% endfor %}

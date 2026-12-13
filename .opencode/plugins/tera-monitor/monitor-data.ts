@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const ANALYSIS_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DATE_DIRECTORY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-const PREPARE_STEP_TYPES = ["TEST_RUN", "TEST_CASE", "DESCRIPTION"] as const
+const PREPARE_STEP_TYPES = ["TEST_RUN", "TEST_CASE", "TEST_DESCRIPTION"] as const
 const DISPLAYED_PHASES = [
   "VALIDATE_TEST_CASE",
   "ANALYZE_EXECUTION",
@@ -31,11 +31,14 @@ export interface TestView {
   testCaseId: string
   status: "COMPLETED" | "FAILED" | "WAITING_FOR_DATA" | "PENDING" | "IN_PROGRESS" | "INSUFFICIENT_DATA"
   detail?: string
+  canResume: boolean
+  nextInputPhase?: "TEST_RUN" | "TEST_CASE" | "TEST_DESCRIPTION"
 }
 
 export interface MonitorView {
   analysisId: string
   analysisStatus: string
+  resumeAllowed: boolean
   testRunExecutionId: string
   createdAt: string
   updatedAt: string
@@ -76,6 +79,7 @@ function hasValidMonitorShape(state: JsonObject): boolean {
   const progress = asObject(state.progress)
   const queue = asObject(state.queue)
   const checkpoint = asObject(state.checkpoint)
+  const resume = asObject(state.resume)
   const orchestration = asObject(state.orchestration)
   const tests = Array.isArray(state.tests) ? state.tests.map(asObject) : []
   const orchestrationSteps = Array.isArray(orchestration?.steps)
@@ -131,6 +135,8 @@ function hasValidMonitorShape(state: JsonObject): boolean {
       ),
     ) &&
     checkpoint &&
+    resume &&
+    typeof resume.allowed === "boolean" &&
     orchestration &&
     Array.isArray(orchestration.steps) &&
     (orchestrationSteps.length === 3 || orchestrationSteps.length === 4) &&
@@ -440,14 +446,26 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     .map(asObject)
     .filter((test): test is JsonObject => test !== undefined)
   const testSteps = new Map(tests.map((test) => [stringField(test, "testCaseId"), stepsFor(test)]))
+  const resumeState = asObject(state.resume) ?? {}
+  const resumeAllowed = resumeState.allowed === true
+  const reportRetryTestCaseId = asString(resumeState.reportTestCaseId)
   const testViews = tests.map((test) => {
     const testCaseId = stringField(test, "testCaseId")
     const steps = testSteps.get(testCaseId) ?? []
     const error = asObject(test.error)
+    const nextUncommittedStep = steps.find((step) => step.stepCommitted === false)
+    const nextStepType = asString(nextUncommittedStep?.stepType)
+    const nextInputPhase = ["TEST_RUN", "TEST_CASE", "TEST_DESCRIPTION"].includes(nextStepType ?? "")
+      ? nextStepType as TestView["nextInputPhase"]
+      : undefined
     return {
       testCaseId,
       status: testStatus(test, steps),
       detail: asString(error?.code),
+      canResume: resumeAllowed && (
+        nextUncommittedStep !== undefined || reportRetryTestCaseId === testCaseId
+      ),
+      nextInputPhase,
     }
   })
 
@@ -526,6 +544,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
   return {
     analysisId: stringField(identity, "analysisId"),
     analysisStatus: stringField(state, "status"),
+    resumeAllowed,
     testRunExecutionId: stringField(identity, "testRunExecutionId"),
     createdAt: stringField(state, "createdAt"),
     updatedAt: stringField(state, "updatedAt"),

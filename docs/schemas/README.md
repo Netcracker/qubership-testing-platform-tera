@@ -6,7 +6,7 @@
 
 | Схема                                                              | Назначение                                                                                                                                  |
 |--------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| [`analysis-result.schema.json`](analysis-result.schema.json)       | Контракт полного объекта `analysis_result.json`, генерируемого LLM на PUBLISH                                                               |
+| [`analysis-result.schema.json`](analysis-result.schema.json)       | Контракт полного объекта `analysis_result.json`, формируемого на PUBLISH                                                                     |
 | [`analysis-context.schema.json`](analysis-context.schema.json)     | Схема содержимого `analysis-context.json`                                                                                                   |
 | [`step-result.schema.json`](step-result.schema.json)               | Контракт `steps/step-XXX.json` и элемента `workflow.steps[]`, включая полный output `PUBLISH`                                               |
 | [`step-request.schema.json`](step-request.schema.json)             | Legacy: исторический файловый вход LLM-этапа `steps/step-XXX.request.json` (Python Core → Agent Layer)                                      |
@@ -49,7 +49,7 @@
 | `step-response.multiple-issues.json`          | step-response      | Выход `CLASSIFY_FAILURE` с несколькими подтверждёнными причинами                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `analysis-result.multiple-issues.json`        | analysis-result    | Пример полного объекта `PUBLISH`: `MULTIPLE_ISSUES`, две подтверждённые причины, общий evidence, `rootCause = null`, единый маршрут `HUMAN_TRIAGE`                                                                                                                                                                                                                                                                                                                                                        |
 | `step-request.publish.json`                   | step-request       | Сохранённые результаты и целевой lifecycle status на входе PUBLISH                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `step-response.publish.json`                  | step-response      | Полный объект `analysisResult`, сформированный LLM на PUBLISH                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `step-response.publish.json`                  | step-response      | Полный объект `analysisResult`, сформированный на PUBLISH                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `step-result.publish.json`                    | step-result        | Зафиксированный PUBLISH-ответ для resume и публикации                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `llm-stage-response.schema.json`              | llm-stage-response | Целевая черновая envelope-схема прямого ответа LLM; примеры этапов пока не утверждены                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
@@ -59,7 +59,7 @@
 ## Общие правила схем
 
 1. **Стандарт:** JSON Schema **Draft 2020-12**.
-2. **Версия контрактов:** `schemaVersion = "1.0"` (поле в каждом документе, где оно предусмотрено D1/D2).
+2. **Версия контрактов:** `schemaVersion = "1.0"` (поле в каждом документе, где оно предусмотрено D1/D2). Схема `analysis-result` требует `analysisDate`, соответствующую дате каталога анализа.
 3. **`additionalProperties: false`** — по умолчанию; исключения:
    - `step-result.output` (состав зависит от `stepType`; завершённые LLM-output ограничены условными типизированными схемами);
    - `step-result.error.details` / `analysis-state.error.details` — свободные данные ошибки;
@@ -74,8 +74,8 @@
    `llm-stage-response.schema.json`, затем проверяет stage output применимой схемой и сохраняет результат. `WAITING_FOR_LLM` и handoff не используются
    как целевой lifecycle. Схема envelope и PI-контракты остаются `DRAFT`.
 8a. **PUBLISH.** Прямой ответ `PUBLISH` имеет `stepType = PUBLISH` и `output.analysisResult`, содержащий полный объект по
-`analysis-result.schema.json`. Целевой `analysisStatus` передаётся в контексте Python Core; повтор PUBLISH использует сохранённые результаты и не
-запускает диагностику.
+   `analysis-result.schema.json`. Целевые `analysisId`, `analysisDate` (дата каталога `YYYY-MM-DD`) и `analysisStatus` передаются Python Core;
+   ответ должен повторить идентификаторы и статус контекста. Повтор PUBLISH использует сохранённые результаты и не запускает диагностику.
 9. **`tasks[].channel`** (analysis-state): `ISSUE` (подготовленная/передаваемая задача `REPAIR_TEST`) или `STORAGE` (запрос в активном хранилище); у
    `REPAIR_TEST` issue-поля становятся непустыми только после успешного `create_issue`, у `STORAGE` `requestRef` заполнен, `issueUrl = null`. Для
    `REPAIR_TEST` `REJECTED + NOT_REQUESTED` означает первый отказ, а `REJECTED + FAILED` — отказ от повтора при сохранённой ошибке.
@@ -157,7 +157,7 @@
 `analysis-result.schema.json` и `failure-diagnosis.schema.json` задают `confirmedCauses[]` для отдельных подтверждённых причин. Для `MULTIPLE_ISSUES`
 список содержит минимум две записи, `rootCause` равен `null`, а общий `evidenceRefs` должен включать ссылки каждой причины. Проверка включения refs
 между массивами выполняется семантической проверкой перед публикацией. Для остальных категорий `confirmedCauses` пуст; одиночная причина остаётся в
-`rootCause`. `alternativeHypotheses` остаётся только для неподтверждённых версий. `schemaVersion` сохраняется равным `1.0`.
+`rootCause`. `alternativeHypotheses` остаётся только для неподтверждённых версий. `schemaVersion` сохраняется равным `1.0`. Обязательное поле `analysisDate` в `analysis-result` содержит UTC-дату каталога анализа в формате `YYYY-MM-DD`.
 
 Подробный проектный контракт и проверки для `MULTIPLE_ISSUES` приведены в
 `../design/multiple-issues-contract.md` (No document currently) и D1 §5.1/§9.1.2.

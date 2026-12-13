@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import tempfile
 import threading
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from src.core.workflow import (
     InputFile,
@@ -262,6 +262,7 @@ class FakeLLM:
             result = {
                 "schemaVersion": "1.0",
                 "analysisId": context["analysisId"],
+                "analysisDate": context["analysisDate"],
                 "testRunExecutionId": context["testRunExecutionId"],
                 "analysisStatus": context.get("targetAnalysisStatus", "COMPLETED"),
                 "tasks": [],
@@ -289,18 +290,6 @@ class FakeLLM:
             "|---|---|---|---|---|\n"
             "| TC-A | COMPLETED | NOT_PERFORMED | UNKNOWN | — |\n"
         )
-
-
-class FailingReportLLM(FakeLLM):
-    def __init__(self, failures: int = 2) -> None:
-        super().__init__()
-        self.failures = failures
-
-    def send_text(self, prompt: str, context: Mapping[str, Any] | str) -> str:
-        if self.failures:
-            self.failures -= 1
-            raise ValueError("report model unavailable")
-        return super().send_text(prompt, context)
 
 
 class WorkflowRunnerTests(unittest.TestCase):
@@ -344,12 +333,6 @@ class WorkflowRunnerTests(unittest.TestCase):
             f"cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: {flag}\n",
             encoding="utf-8",
         )
-        report_prompt = project_root / "src" / "agents" / "prompts" / "report.md"
-        report_prompt.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(
-            Path(__file__).resolve().parents[1] / "src" / "agents" / "prompts" / "report.md",
-            report_prompt,
-        )
         return WorkflowRunner(
             analysis_root=self.root / "analysis",
             project_root=project_root,
@@ -373,6 +356,9 @@ class WorkflowRunnerTests(unittest.TestCase):
         event_types = [event.event_type for event in events]
         self.assertEqual(event_types[0], WorkflowEventType.ANALYSIS_STARTED)
         self.assertIn(WorkflowEventType.LLM_REQUEST_STARTED, event_types)
+        self.assertFalse(
+            any(event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED for event in events)
+        )
         self.assertEqual(event_types[-1], WorkflowEventType.ANALYSIS_COMPLETED)
         analysis_directory = Path(result["analysisDirectory"])
         state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
@@ -702,14 +688,17 @@ class WorkflowRunnerTests(unittest.TestCase):
             if step_index:
                 self.assertIn(test_steps[step_index - 1]["resultRef"], step["inputRefs"])
         self.assertEqual(saved_result, result["analysisResult"])
-        self.assertEqual(len(llm.text_calls), 1)
-        self.assertEqual(
-            llm.text_calls[0][1]["analysisResult"],
-            saved_result,
-        )
+        self.assertEqual(saved_result["analysisDate"], analysis_directory.parent.name)
+        self.assertEqual(saved_result["analysisId"], result["analysisId"])
+        self.assertEqual(len(llm.text_calls), 0)
         report_path = analysis_directory / "analysis_report.md"
         self.assertTrue(report_path.is_file())
-        self.assertIn("# Отчёт TERA", report_path.read_text(encoding="utf-8"))
+        report_content = report_path.read_text(encoding="utf-8")
+        self.assertIn(
+            f"# Отчёт TERA — {saved_result['analysisId']} — {saved_result['analysisDate']}",
+            report_content,
+        )
+        self.assertIn("| Тест | Статус анализа | Статус валидации | Категория сбоя |", report_content)
         self.assertEqual(
             [step["stepType"] for step in state["orchestration"]["steps"]],
             ["PREPARE_SUMMARY", "PROCESS_TESTS", "PUBLISH", "REPORT"],
@@ -722,8 +711,8 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertTrue((analysis_directory / "steps" / "step-publish.json").is_file())
         self.assertIn("Analysis status: COMPLETED", result["display"])
 
-    def test_report_failure_retries_once_and_preserves_published_result(self) -> None:
-        llm = FailingReportLLM()
+    def test_report_render_failure_preserves_published_result(self) -> None:
+        llm = FakeLLM()
         events: list[WorkflowEvent] = []
         runner = WorkflowRunner(
             analysis_root=self.root / "analysis",
@@ -733,7 +722,8 @@ class WorkflowRunnerTests(unittest.TestCase):
             event_reporter=events.append,
         )
 
-        result = runner.start(str(self.summary))
+        with patch("src.core.workflow.render_analysis_report", side_effect=ValueError("bad report template")):
+            result = runner.start(str(self.summary))
 
         analysis_directory = Path(result["analysisDirectory"])
         state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
@@ -745,17 +735,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(report_step["stepStatus"], "FAILED")
         self.assertEqual(report_step["error"]["code"], "REPORT_GENERATION_FAILED")
         self.assertFalse((analysis_directory / "analysis_report.md").exists())
-        self.assertEqual(
-            len(
-                [
-                    event
-                    for event in events
-                    if event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED
-                ]
-            ),
-            1,
-        )
-        self.assertEqual(llm.failures, 0)
+        self.assertFalse(any(event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED for event in events))
         self.assertEqual(len(llm.text_calls), 0)
         self.assertEqual(
             len(
@@ -768,40 +748,17 @@ class WorkflowRunnerTests(unittest.TestCase):
             1,
         )
 
-    def test_report_validation_failure_retries_without_republishing(self) -> None:
-        class InvalidThenValidReportLLM(FakeLLM):
-            def __init__(self) -> None:
-                super().__init__()
-                self.attempts = 0
-
-            def send_text(self, prompt: str, context: Mapping[str, Any] | str) -> str:
-                self.attempts += 1
-                if self.attempts == 1:
-                    return "plain text without report structure"
-                return super().send_text(prompt, context)
-
-        llm = InvalidThenValidReportLLM()
-        result = self._runner(FakeResolver(), llm).start(str(self.summary))
-
-        analysis_directory = Path(result["analysisDirectory"])
-        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
-        self.assertEqual(result["status"], "COMPLETED")
-        self.assertEqual(llm.attempts, 2)
-        self.assertEqual([stage for stage, _ in llm.calls].count("PUBLISH"), 1)
-        self.assertEqual(state["orchestration"]["steps"][3]["stepStatus"], "COMPLETED")
-        self.assertTrue((analysis_directory / "analysis_report.md").is_file())
-
     def test_resume_retries_only_report_after_publish_commit(self) -> None:
-        llm = FailingReportLLM()
+        llm = FakeLLM()
         runner = self._runner(FakeResolver(), llm)
 
-        result = runner.start(str(self.summary))
+        with patch("src.core.workflow.render_analysis_report", side_effect=ValueError("temporary render failure")):
+            result = runner.start(str(self.summary))
 
         analysis_directory = Path(result["analysisDirectory"])
         state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
         self.assertTrue(state["resume"]["allowed"])
         self.assertEqual(state["resume"]["resumeFromStepId"], "step-report")
-        llm.failures = 0
         before_publish_calls = [stage for stage, _ in llm.calls].count("PUBLISH")
 
         resumed = runner.resume(result["analysisId"])
@@ -812,7 +769,7 @@ class WorkflowRunnerTests(unittest.TestCase):
             [stage for stage, _ in llm.calls].count("PUBLISH"),
             before_publish_calls,
         )
-        self.assertEqual(len(llm.text_calls), 1)
+        self.assertEqual(len(llm.text_calls), 0)
 
     def test_stub_resolver_waits_and_saves_checkpoint_without_llm(self) -> None:
         llm = FakeLLM()
@@ -923,17 +880,14 @@ class WorkflowRunnerTests(unittest.TestCase):
         analysis_directory = Path(initial["analysisDirectory"])
         original_report = (analysis_directory / "analysis_report.md").read_bytes()
         resolver.missing.remove("TC-A")
-        llm.text_calls.clear()
-
         resumed = runner.resume(initial["analysisId"], test_case_id="TC-A")
 
         report_path = analysis_directory / "analysis_report_resume_001.md"
         self.assertTrue(report_path.is_file())
         self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
-        self.assertEqual(
-            [item["testCaseId"] for item in llm.text_calls[-1][1]["analysisResult"]["testResults"]],
-            ["TC-A"],
-        )
+        resume_report = report_path.read_text(encoding="utf-8")
+        self.assertIn("TC-A", resume_report)
+        self.assertNotIn("TC-B", resume_report)
         report_artifacts = [
             artifact
             for artifact in json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))["artifacts"]
@@ -948,7 +902,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertTrue((analysis_directory / "analysis_report_resume_002.md").is_file())
         self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
 
-    def test_addressed_report_failure_retries_without_replacing_original_report(self) -> None:
+    def test_addressed_report_render_failure_retries_without_replacing_original_report(self) -> None:
         class MissingFirstTest(FakeResolver):
             def __init__(self) -> None:
                 super().__init__()
@@ -963,27 +917,15 @@ class WorkflowRunnerTests(unittest.TestCase):
                     return None
                 return super().resolve_test_run(test, summary)
 
-        class FailOneReport(FakeLLM):
-            def __init__(self) -> None:
-                super().__init__()
-                self.report_failures = 0
-
-            def send_text(self, prompt: str, context: Mapping[str, Any] | str) -> str:
-                if self.report_failures:
-                    self.report_failures -= 1
-                    raise ValueError("temporary report failure")
-                return super().send_text(prompt, context)
-
         resolver = MissingFirstTest()
-        llm = FailOneReport()
+        llm = FakeLLM()
         runner = self._runner(resolver, llm)
         initial = runner.start(str(self.summary))
         analysis_directory = Path(initial["analysisDirectory"])
         original_report = (analysis_directory / "analysis_report.md").read_bytes()
         resolver.missing = False
-        llm.report_failures = 2
-
-        first_resume = runner.resume(initial["analysisId"], test_case_id="TC-A")
+        with patch("src.core.workflow.render_analysis_report", side_effect=ValueError("temporary render failure")):
+            first_resume = runner.resume(initial["analysisId"], test_case_id="TC-A")
         state_path = analysis_directory / "analysis-context.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertTrue(state["resume"]["allowed"])
@@ -991,7 +933,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
         self.assertEqual(first_resume["status"], "COMPLETED")
 
-        retry = runner.resume(initial["analysisId"])
+        retry = runner.resume(initial["analysisId"], test_case_id="TC-A")
 
         self.assertEqual(retry["status"], "COMPLETED")
         self.assertEqual((analysis_directory / "analysis_report.md").read_bytes(), original_report)
@@ -1049,11 +991,11 @@ class WorkflowRunnerTests(unittest.TestCase):
         )
 
     def test_ordinary_resume_only_report_does_not_rerun_publish(self) -> None:
-        llm = FailingReportLLM()
+        llm = FakeLLM()
         runner = self._runner(FakeResolver(), llm)
-        result = runner.start(str(self.summary))
+        with patch("src.core.workflow.render_analysis_report", side_effect=ValueError("temporary render failure")):
+            result = runner.start(str(self.summary))
         publish_count = [stage for stage, _ in llm.calls].count("PUBLISH")
-        llm.failures = 0
 
         resumed = runner.resume(result["analysisId"])
 
@@ -1261,12 +1203,6 @@ class WorkflowRunnerTests(unittest.TestCase):
         config_path.write_text(
             "cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: true\n",
             encoding="utf-8",
-        )
-        report_prompt = project_root / "src" / "agents" / "prompts" / "report.md"
-        report_prompt.parent.mkdir(parents=True)
-        shutil.copyfile(
-            Path(__file__).resolve().parents[1] / "src" / "agents" / "prompts" / "report.md",
-            report_prompt,
         )
         runner = WorkflowRunner(
             analysis_root=self.root / "analysis",

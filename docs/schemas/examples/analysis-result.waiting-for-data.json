@@ -1,6 +1,7 @@
 {
   "schemaVersion": "1.0",
   "analysisId": "analysis-waiting-001",
+  "analysisDate": "2026-11-26",
   "testRunExecutionId": "exec-2026-001",
   "analysisStatus": "WAITING_FOR_DATA",
   "tasks": [],
