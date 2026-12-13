@@ -11,6 +11,8 @@ import {
   type MonitorView,
   type PhaseView,
   type TestView,
+  formatDuration,
+  phaseDurationMs,
 } from "./monitor-data.ts"
 import { buildCancelArguments, buildResumeArguments, type InputPhase } from "./actions.ts"
 
@@ -51,6 +53,11 @@ function shortTimestamp(value: string): string {
 
 function phaseLabel(phase: string): string {
   return phase === "PREPARE" ? "PREPARE (TEST_RUN / TEST_CASE / TEST_DESCRIPTION)" : phase
+}
+
+function durationLabel(phase: PhaseView, now: number): string {
+  const durationMs = phaseDurationMs(phase, now)
+  return durationMs === undefined ? "" : ` (${formatDuration(durationMs)})`
 }
 
 function statusLabel(status: string): string {
@@ -411,6 +418,14 @@ function AnalysisDetails(props: {
   view: MonitorView
   theme: TuiTheme
 }) {
+  const [now, setNow] = createSignal(Date.now())
+  const durationTimer = setInterval(() => setNow(Date.now()), 1_000)
+  onCleanup(() => clearInterval(durationTimer))
+  const durationNow = () => {
+    if (props.view.analysisStatus === "IN_PROGRESS") return now()
+    const updatedAt = Date.parse(props.view.updatedAt)
+    return Number.isFinite(updatedAt) ? updatedAt : now()
+  }
   const tests = () => props.view.tests
   const failedTests = () => visibleTests(tests(), "FAILED")
   const waitingTests = () => visibleTests(tests(), "WAITING_FOR_DATA")
@@ -451,7 +466,7 @@ function AnalysisDetails(props: {
 
       <text fg={props.theme.text.base}>Phases</text>
       <For each={props.view.phases}>
-        {(phase) => <PhaseRow phase={phase} theme={props.theme} />}
+        {(phase) => <PhaseRow phase={phase} theme={props.theme} now={durationNow()} />}
       </For>
 
       <text fg={props.theme.text.base}>Tests</text>
@@ -490,11 +505,13 @@ function AnalysisDetails(props: {
 function PhaseRow(props: {
   phase: PhaseView
   theme: TuiTheme
+  now: number
 }) {
   return (
     <box flexDirection="column">
       <text fg={phaseColor(props.theme, props.phase.status)}>
         {statusMark(props.phase.status)} {phaseLabel(props.phase.phase)} — {statusLabel(props.phase.status)}
+        {durationLabel(props.phase, props.now)}
         {props.phase.detail ? ` · ${props.phase.detail}` : ""}
       </text>
       <Show when={props.phase.substeps}>
@@ -502,6 +519,7 @@ function PhaseRow(props: {
           {(step) => (
             <text fg={phaseColor(props.theme, step.status)}>
               {`  ${statusMark(step.status)} ${step.phase}: ${statusLabel(step.status)}`}
+              {durationLabel(step, props.now)}
               {step.detail ? ` · ${step.detail}` : ""}
             </text>
           )}

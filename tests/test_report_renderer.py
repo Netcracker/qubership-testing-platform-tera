@@ -81,3 +81,78 @@ def test_report_lists_confirmed_causes_and_marks_incomplete_case() -> None:
     assert "IN_PROGRESS (анализ теста не завершён)" in report
     assert "AUTO_TEST_ISSUE — Missing assertion<br>SOLUTION_ISSUE — Service unavailable" in report
     assert "| — | — |" in report
+
+
+def test_report_includes_test_missing_information_and_only_matching_tasks() -> None:
+    result = {
+        "analysisId": "analysis-789",
+        "analysisDate": "2026-12-15",
+        "analysisStatus": "COMPLETED",
+        "missingInformation": [{"item": "analysis-wide", "reason": "not test-specific"}],
+        "tasks": [
+            {
+                "taskId": "task-1",
+                "testCaseId": "TC-1",
+                "actionType": "REPAIR_TEST",
+                "taskType": "AUTOTEST_FIX",
+                "approvalStatus": "PENDING",
+                "issueCreationStatus": "NOT_REQUESTED",
+                "issueId": None,
+                "request": {
+                    "taskId": "task-1",
+                    "taskType": "AUTOTEST_FIX",
+                    "description": "Fix <assertion> | safely",
+                    "timestamp": "2026-12-15T10:00:00Z",
+                    "context": {
+                        "testCaseId": "TC-1",
+                        "failureSummary": "Expected value mismatch",
+                    },
+                },
+            },
+            {
+                "taskId": "task-2",
+                "testCaseId": "TC-2",
+                "actionType": "HUMAN_TRIAGE",
+                "createdAt": "2026-12-15T10:01:00Z",
+            },
+        ],
+        "testResults": [
+            {
+                "testCaseId": "TC-1",
+                "analysisStatus": "COMPLETED",
+                "validation": {"status": "VALIDATED"},
+                "diagnosis": None,
+                "recommendations": [],
+                "missingInformation": [
+                    {
+                        "item": "test-description",
+                        "reason": "Not found <yet>",
+                        "required": True,
+                        "correlationId": "corr-1",
+                    }
+                ],
+            },
+            {
+                "testCaseId": "TC-2",
+                "analysisStatus": "COMPLETED",
+                "validation": {"status": "VALIDATED"},
+                "diagnosis": None,
+                "recommendations": [],
+                "missingInformation": [],
+            },
+        ],
+    }
+
+    report = render_analysis_report(result)
+
+    assert "test-description: Not found &lt;yet&gt; — required: True — correlationId: corr-1" in report
+    first_test, second_test = report.split("### 2. TC-2", maxsplit=1)
+    assert "task-1" in first_test
+    assert "Fix &lt;assertion&gt; \\| safely" in first_test
+    assert 'context: {"failureSummary":"Expected value mismatch","testCaseId":"TC-1"}' in first_test
+    assert "Approval status:</strong> PENDING" in first_test
+    assert "task-2" not in first_test
+    assert "task-2" in second_test
+    assert "task-1" not in second_test
+    assert "analysis-wide" not in report
+    assert "<yet>" not in report

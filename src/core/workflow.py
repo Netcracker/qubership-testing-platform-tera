@@ -2327,7 +2327,7 @@ class WorkflowRunner:
                 next_step="Получить и сохранить входной snapshot",
             )
             step["stepStatus"] = "IN_PROGRESS"
-            step["startedAt"] = step["startedAt"] or _utc_now()
+            step["startedAt"] = _utc_now()
             step["completedAt"] = None
             step["error"] = None
             step["missingInformation"] = []

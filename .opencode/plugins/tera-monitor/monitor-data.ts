@@ -24,6 +24,8 @@ export interface PhaseView {
   phase: string
   status: string
   detail?: string
+  startedAt?: string
+  completedAt?: string
   substeps?: PhaseView[]
 }
 
@@ -364,6 +366,32 @@ function stepStatus(step: JsonObject | undefined): string {
   return asString(step?.stepStatus) ?? "PENDING"
 }
 
+export function phaseDurationMs(phase: PhaseView, now = Date.now()): number | undefined {
+  if (phase.substeps) {
+    const durations = phase.substeps
+      .map((substep) => phaseDurationMs(substep, now))
+      .filter((duration): duration is number => duration !== undefined)
+    if (phase.status === "COMPLETED" && durations.length !== phase.substeps.length) return undefined
+    return durations.length > 0 ? durations.reduce((total, duration) => total + duration, 0) : undefined
+  }
+
+  if (!phase.startedAt) return undefined
+  const startedAt = Date.parse(phase.startedAt)
+  const completedAt = phase.completedAt ? Date.parse(phase.completedAt) : undefined
+  const endedAt = completedAt ?? (phase.status === "IN_PROGRESS" ? now : undefined)
+  if (!Number.isFinite(startedAt) || endedAt === undefined || !Number.isFinite(endedAt) || endedAt < startedAt) {
+    return undefined
+  }
+  return endedAt - startedAt
+}
+
+export function formatDuration(durationMs: number): string {
+  const totalSeconds = Math.floor(Math.max(0, durationMs) / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}m ${String(seconds).padStart(2, "0")}s` : `${seconds}s`
+}
+
 function isCurrentStep(status: string): boolean {
   return status === "IN_PROGRESS" || status === "WAITING_FOR_DATA" || status === "FAILED"
 }
@@ -374,7 +402,10 @@ function stepDetail(step: JsonObject | undefined): string | undefined {
   if (errorCode) return errorCode
 
   const stepType = asString(step?.stepType)
-  if (!PREPARE_STEP_TYPES.includes(stepType as (typeof PREPARE_STEP_TYPES)[number])) return undefined
+  if (
+    !PREPARE_STEP_TYPES.includes(stepType as (typeof PREPARE_STEP_TYPES)[number]) &&
+    stepType !== "DESCRIPTION"
+  ) return undefined
 
   const missing = Array.isArray(step?.missingInformation) ? step.missingInformation : []
   const items = missing
@@ -390,9 +421,17 @@ function stepDetail(step: JsonObject | undefined): string | undefined {
 function phaseFromStep(step: JsonObject | undefined): string | undefined {
   const phase = asString(step?.stepType)
   if (!phase) return undefined
-  return PREPARE_STEP_TYPES.includes(phase as (typeof PREPARE_STEP_TYPES)[number])
+  return PREPARE_STEP_TYPES.includes(phase as (typeof PREPARE_STEP_TYPES)[number]) || phase === "DESCRIPTION"
     ? "PREPARE"
     : phase
+}
+
+function prepareStep(steps: JsonObject[], phase: (typeof PREPARE_STEP_TYPES)[number]): JsonObject | undefined {
+  if (phase === "TEST_DESCRIPTION") {
+    return steps.find((step) => step.stepType === "DESCRIPTION")
+      ?? steps.find((step) => step.stepType === "TEST_DESCRIPTION")
+  }
+  return steps.find((step) => step.stepType === phase)
 }
 
 function aggregatePrepareStatus(steps: PhaseView[]): string {
@@ -455,9 +494,11 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     const error = asObject(test.error)
     const nextUncommittedStep = steps.find((step) => step.stepCommitted === false)
     const nextStepType = asString(nextUncommittedStep?.stepType)
-    const nextInputPhase = ["TEST_RUN", "TEST_CASE", "TEST_DESCRIPTION"].includes(nextStepType ?? "")
-      ? nextStepType as TestView["nextInputPhase"]
-      : undefined
+    const nextInputPhase = nextStepType === "DESCRIPTION"
+      ? "TEST_DESCRIPTION"
+      : ["TEST_RUN", "TEST_CASE", "TEST_DESCRIPTION"].includes(nextStepType ?? "")
+        ? nextStepType as TestView["nextInputPhase"]
+        : undefined
     return {
       testCaseId,
       status: testStatus(test, steps),
@@ -475,14 +516,32 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
   const waitingTest = tests.find(
     (test) => testStatus(test, testSteps.get(stringField(test, "testCaseId")) ?? []) === "WAITING_FOR_DATA",
   )
-  const focusTest = currentTest ?? waitingTest ?? (currentTestId ? tests.at(-1) : undefined)
+  const mostRecentlyProcessedTest = tests.reduce<JsonObject | undefined>((latest, candidate) => {
+    const latestTimestamp = (test: JsonObject | undefined): number => {
+      if (!test) return Number.NEGATIVE_INFINITY
+      const stepTimestamps = stepsFor(test)
+        .map((step) => asString(step.completedAt))
+        .filter((timestamp): timestamp is string => timestamp !== undefined)
+        .map(Date.parse)
+        .filter(Number.isFinite)
+      const workflowUpdatedAt = asString(asObject(test.workflow)?.updatedAt)
+      const workflowTimestamp = workflowUpdatedAt ? Date.parse(workflowUpdatedAt) : Number.NaN
+      return Math.max(...stepTimestamps, workflowTimestamp)
+    }
+    return latestTimestamp(candidate) >= latestTimestamp(latest) ? candidate : latest
+  }, undefined) ?? tests.at(-1)
+  const focusTest = currentTest ?? waitingTest ?? (
+    currentTestId || processReachedPublishOrReport ? mostRecentlyProcessedTest : undefined
+  )
   const focusSteps = stepsFor(focusTest)
   const prepareSubsteps = PREPARE_STEP_TYPES.map((stepType) => {
-    const step = focusSteps.find((candidate) => candidate.stepType === stepType)
+    const step = prepareStep(focusSteps, stepType)
     return {
       phase: stepType,
       status: displayStepStatus(step, processReachedPublishOrReport),
       detail: stepDetail(step),
+      startedAt: asString(step?.startedAt),
+      completedAt: asString(step?.completedAt),
     }
   })
   const prepare: PhaseView = {
@@ -499,6 +558,8 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
       phase: phaseName,
       status: displayStepStatus(step, processReachedPublishOrReport),
       detail: stepDetail(step),
+      startedAt: asString(step?.startedAt),
+      completedAt: asString(step?.completedAt),
     })
   }
 
@@ -506,9 +567,17 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     phase: "PUBLISH",
     status: displayStepStatus(publishStep, reportActive),
     detail: stepDetail(publishStep),
+    startedAt: asString(publishStep?.startedAt),
+    completedAt: asString(publishStep?.completedAt),
   })
   if (reportStep) {
-    phases.push({ phase: "REPORT", status: stepStatus(reportStep), detail: stepDetail(reportStep) })
+    phases.push({
+      phase: "REPORT",
+      status: stepStatus(reportStep),
+      detail: stepDetail(reportStep),
+      startedAt: asString(reportStep.startedAt),
+      completedAt: asString(reportStep.completedAt),
+    })
   }
 
   const currentStepId = asString(progress.currentStepId)

@@ -3,7 +3,14 @@ import { mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { listAnalyses, readAnalysisSnapshot, readBridgeRevision, readSnapshotRevision } from "../monitor-data.ts"
+import {
+  formatDuration,
+  listAnalyses,
+  phaseDurationMs,
+  readAnalysisSnapshot,
+  readBridgeRevision,
+  readSnapshotRevision,
+} from "../monitor-data.ts"
 
 const DATED_ID = "12345678-1234-5678-1234-567812345678"
 const LEGACY_ID = "22345678-1234-5678-1234-567812345678"
@@ -83,6 +90,54 @@ function state(analysisId, tests, overrides = {}) {
     ...overrides,
   }
 }
+
+test("calculates completed, active, and PREPARE phase durations", () => {
+  const now = Date.parse("2026-12-13T10:03:00Z")
+  const prepare = {
+    phase: "PREPARE",
+    status: "COMPLETED",
+    substeps: [
+      {
+        phase: "TEST_RUN",
+        status: "COMPLETED",
+        startedAt: "2026-12-13T10:00:00Z",
+        completedAt: "2026-12-13T10:00:30Z",
+      },
+      {
+        phase: "TEST_CASE",
+        status: "COMPLETED",
+        startedAt: "2026-12-13T10:00:30Z",
+        completedAt: "2026-12-13T10:01:00Z",
+      },
+      {
+        phase: "TEST_DESCRIPTION",
+        status: "COMPLETED",
+        startedAt: "2026-12-13T10:01:00Z",
+        completedAt: "2026-12-13T10:01:30Z",
+      },
+    ],
+  }
+  const active = {
+    phase: "ANALYZE_EXECUTION",
+    status: "IN_PROGRESS",
+    startedAt: "2026-12-13T10:02:00Z",
+  }
+
+  assert.equal(phaseDurationMs(prepare, now), 90_000)
+  assert.equal(phaseDurationMs(active, now), 60_000)
+  assert.equal(phaseDurationMs(active, Date.parse("2026-12-13T10:02:15Z")), 15_000)
+  assert.equal(formatDuration(phaseDurationMs(prepare, now)), "1m 30s")
+  assert.equal(formatDuration(61_000), "1m 01s")
+  assert.equal(formatDuration(30_000), "30s")
+  assert.equal(
+    phaseDurationMs({
+      phase: "TEST_CASE",
+      status: "WAITING_FOR_DATA",
+      startedAt: "2026-12-13T10:00:00Z",
+    }, now),
+    undefined,
+  )
+})
 
 async function writeState(directory, value) {
   await mkdir(directory, { recursive: true })
@@ -258,6 +313,10 @@ test("renders completed test phases while PUBLISH is active", async (t) => {
     step("ANALYZE_EXECUTION", "COMPLETED", "step-0001-analyze_execution"),
     step("CLASSIFY_FAILURE", "COMPLETED", "step-0001-classify_failure"),
   ])]
+  for (const [index, testStep] of tests[0].workflow.steps.entries()) {
+    testStep.startedAt = `2026-12-04T10:00:0${index}Z`
+    testStep.completedAt = `2026-12-04T10:00:0${index + 1}Z`
+  }
   tests[0].progress.currentStepId = null
   tests[0].checkpoint.resumeFromStepId = null
   const value = state(LEGACY_ID, tests, {
@@ -304,6 +363,13 @@ test("renders completed test phases while PUBLISH is active", async (t) => {
     "COMPLETED",
     "COMPLETED",
   ])
+  assert.equal(view?.phases[0].substeps?.[0].startedAt, "2026-12-04T10:00:00Z")
+  assert.equal(view?.phases.find(({ phase }) => phase === "VALIDATE_TEST_CASE")?.completedAt, "2026-12-04T10:00:04Z")
+  assert.equal(phaseDurationMs(view.phases[0]), 3_000)
+  assert.equal(
+    phaseDurationMs(view.phases.find(({ phase }) => phase === "VALIDATE_TEST_CASE")),
+    1_000,
+  )
 })
 
 test("renders completed test phases and PUBLISH while REPORT is active", async (t) => {
@@ -409,13 +475,13 @@ test("keeps test phases completed after REPORT finishes", async (t) => {
   ])
 })
 
-test("projects SKIPPED description and validation steps while treating PREPARE as complete", async (t) => {
+test("projects Core DESCRIPTION as a skipped TEST_DESCRIPTION substep", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   const skipped = testState("skipped-description-test", "COMPLETED", [
     step("TEST_RUN", "COMPLETED", "step-0001-test_run"),
     step("TEST_CASE", "COMPLETED", "step-0001-test_case"),
-    step("TEST_DESCRIPTION", "SKIPPED", "step-0001-description"),
+    step("DESCRIPTION", "SKIPPED", "step-0001-description"),
     step("VALIDATE_TEST_CASE", "SKIPPED", "step-0001-validate_test_case"),
     step("ANALYZE_EXECUTION", "COMPLETED", "step-0001-analyze_execution"),
     step("CLASSIFY_FAILURE", "COMPLETED", "step-0001-classify_failure"),
@@ -454,6 +520,7 @@ test("projects SKIPPED description and validation steps while treating PREPARE a
     "COMPLETED",
     "SKIPPED",
   ])
+  assert.equal(view.phases[0].substeps?.[2].phase, "TEST_DESCRIPTION")
   assert.equal(view.phases.find(({ phase }) => phase === "VALIDATE_TEST_CASE")?.status, "SKIPPED")
 })
 

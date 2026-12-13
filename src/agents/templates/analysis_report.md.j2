@@ -31,7 +31,7 @@
 {% for test in test_results %}
 ### {{ loop.index }}. {{ test.test_case_id | default('Unnamed test', true) }}
 
-| Property | Value |
+| Summary | Status |
 |---|---|
 | Analysis status | {{ status_badge(test.analysis_status) }} |
 | Validation status | {{ status_badge(test.validation_status) }} |
@@ -48,6 +48,14 @@
 #### Recommendations
 
 {{ test.recommendations | default('No recommendations available.', true) }}
+
+#### Missing information
+
+{{ test.missing_information | default('None reported.', true) }}
+
+#### Tasks
+
+{{ test.tasks | default('No tasks associated with this test.', true) }}
 
 ---
 

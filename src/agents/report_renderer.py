@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from html import escape
 from pathlib import Path
@@ -25,7 +26,8 @@ def render_analysis_report(analysis_result: Mapping[str, Any]) -> str:
     )
     template = environment.from_string(template_text)
     test_results = analysis_result.get("testResults", [])
-    rows = [_report_row(item) for item in test_results]
+    tasks = analysis_result.get("tasks", [])
+    rows = [_report_row(item, tasks) for item in test_results]
     return template.render(
         analysis_id=_cell(analysis_result.get("analysisId")),
         analysis_date=_cell(analysis_result.get("analysisDate")),
@@ -35,7 +37,10 @@ def render_analysis_report(analysis_result: Mapping[str, Any]) -> str:
     ).rstrip() + "\n"
 
 
-def _report_row(test_result: Mapping[str, Any]) -> dict[str, str]:
+def _report_row(
+    test_result: Mapping[str, Any],
+    tasks: list[Mapping[str, Any]],
+) -> dict[str, str]:
     diagnosis = test_result.get("diagnosis")
     if not isinstance(diagnosis, Mapping):
         diagnosis = {}
@@ -68,6 +73,9 @@ def _report_row(test_result: Mapping[str, Any]) -> dict[str, str]:
         )
         for item in recommendations
     ]
+    test_case_id = test_result.get("testCaseId")
+    missing_information = test_result.get("missingInformation", [])
+    related_tasks = [task for task in tasks if task.get("testCaseId") == test_case_id]
     return {
         "test_case_id": _cell(test_result.get("testCaseId")),
         "analysis_status": status,
@@ -81,7 +89,63 @@ def _report_row(test_result: Mapping[str, Any]) -> dict[str, str]:
             ]
         ),
         "recommendations": _numbered_list_cell(recommendation_items),
+        "missing_information": _report_missing_information(missing_information),
+        "tasks": _report_tasks(related_tasks),
     }
+
+
+def _report_missing_information(items: list[Mapping[str, Any]]) -> str:
+    rendered_items = []
+    for item in items:
+        details = [f"{_cell(item.get('item'))}: {_cell(item.get('reason'))}"]
+        for field in ("required", "correlationId"):
+            if field in item and item[field] is not None:
+                details.append(f"{field}: {_cell(item[field])}")
+        rendered_items.append(" — ".join(details))
+    return _list_cell(rendered_items)
+
+
+def _report_tasks(tasks: list[Mapping[str, Any]]) -> str:
+    rendered_tasks = []
+    for task in tasks:
+        fields = [
+            f"<strong>Task ID:</strong> {_cell(task.get('taskId'))}",
+            f"<strong>Action:</strong> {_cell(task.get('actionType'))}",
+        ]
+        for field, label in (
+            ("taskType", "Task type"),
+            ("targetAgent", "Target agent"),
+            ("createdAt", "Created at"),
+            ("approvalStatus", "Approval status"),
+            ("issueCreationStatus", "Issue creation status"),
+            ("issueCreationError", "Issue creation error"),
+            ("issueId", "Issue ID"),
+            ("issueTitle", "Issue title"),
+            ("issueUrl", "Issue URL"),
+        ):
+            if task.get(field) is not None:
+                fields.append(f"<strong>{label}:</strong> {_cell(task[field])}")
+
+        request = task.get("request")
+        if isinstance(request, Mapping):
+            request_fields = []
+            for field in ("taskId", "taskType", "timestamp", "description", "context"):
+                if field not in request or request[field] is None:
+                    continue
+                value = request[field]
+                if isinstance(value, (Mapping, list)):
+                    value = json.dumps(
+                        value,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                request_fields.append(f"{field}: {_cell(value)}")
+            if request_fields:
+                fields.append("<strong>Request:</strong> " + "; ".join(request_fields))
+
+        rendered_tasks.append("<br>".join(fields))
+    return "<br><br>".join(rendered_tasks) if rendered_tasks else _MISSING_VALUE
 
 
 def _cell(value: Any) -> str:

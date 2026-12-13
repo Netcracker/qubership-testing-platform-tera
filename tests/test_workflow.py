@@ -506,6 +506,13 @@ class WorkflowRunnerTests(unittest.TestCase):
         )
         waiting_result = waiting_runner.start(str(self.summary))
         self.assertEqual(waiting_result["status"], "WAITING_FOR_DATA")
+        context_path = Path(waiting_result["analysisDirectory"]) / "analysis-context.json"
+        waiting_state = json.loads(context_path.read_text(encoding="utf-8"))
+        waiting_test = waiting_state["tests"][0]
+        waiting_test_run_step = next(
+            step for step in waiting_test["workflow"]["steps"] if step["stepType"] == "TEST_RUN"
+        )
+        waiting_started_at = waiting_test_run_step["startedAt"]
 
         llm = FakeLLM()
         resume_runner = WorkflowRunner(
@@ -514,11 +521,19 @@ class WorkflowRunnerTests(unittest.TestCase):
             input_resolver=FakeResolver(),
             llm_client=llm,
         )
-        result = resume_runner.resume(waiting_result["analysisId"])
+        resumed_started_at = "2026-12-13T12:00:00Z"
+        with patch("src.core.workflow._utc_now", return_value=resumed_started_at):
+            result = resume_runner.resume(waiting_result["analysisId"])
 
         self.assertEqual(result["status"], "COMPLETED")
         self.assertTrue(result["resumed"])
         self.assertEqual([stage for stage, _ in llm.calls].count("PUBLISH"), 1)
+        resumed_state = json.loads(context_path.read_text(encoding="utf-8"))
+        resumed_test_run_step = next(
+            step for step in resumed_state["tests"][0]["workflow"]["steps"] if step["stepType"] == "TEST_RUN"
+        )
+        self.assertNotEqual(waiting_started_at, resumed_test_run_step["startedAt"])
+        self.assertEqual(resumed_test_run_step["startedAt"], resumed_started_at)
 
     def test_resume_uses_checkpoint_even_when_lifecycle_status_is_cancelled(self) -> None:
         analysis_root = self.root / "analysis"
