@@ -366,7 +366,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies"],
-          "description": "Ссылки на неизменённые snapshots теста и необязательные прямые импорты TestCase; provenance хранится в inputs/manifest.json.",
+          "description": "Ссылки на неизменённые snapshots теста и необязательные прямые/транзитивные статические импорты TestCase; provenance хранится в inputs/manifest.json.",
           "properties": {
             "testCase": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
             "testDescription": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },

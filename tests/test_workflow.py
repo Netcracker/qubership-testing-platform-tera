@@ -186,6 +186,7 @@ class TwoInputResolver:
 class FakeLLM:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.prompts: list[tuple[str, str]] = []
         self.text_calls: list[tuple[str, dict[str, Any]]] = []
 
     def send(
@@ -196,11 +197,11 @@ class FakeLLM:
         step_type: str | None = None,
         response_format: dict[str, Any] | None = None,
     ) -> str:
-        del prompt
         assert response_format is not None
         assert response_format["type"] == "json_schema"
         assert isinstance(context, Mapping)
         self.calls.append((str(step_type), dict(context)))
+        self.prompts.append((str(step_type), prompt))
         stage = step_type
         if stage == "VALIDATE_TEST_CASE":
             response = {
@@ -452,6 +453,27 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(failure_event.error, "TEST_CASE_FAILED")
         self.assertNotIn("sensitive model payload", failure_event.message)
         self.assertNotIn("sensitive model payload", failure_event.error or "")
+
+    def test_test_case_dependency_resolution_error_is_saved_on_the_case(self) -> None:
+        class FailingDependencyResolver(FakeResolver):
+            def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
+                del test_case
+                raise OSError("dependency source unavailable")
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        result = self._runner(FailingDependencyResolver(), FakeLLM()).start(str(self.summary))
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
+        test_state = state["tests"][0]
+        failed_test_case_step = next(
+            step for step in test_state["workflow"]["steps"] if step["stepType"] == "TEST_CASE"
+        )
+
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(test_state["analysisStatus"], "FAILED")
+        self.assertEqual(test_state["error"]["code"], "TEST_CASE_FAILED")
+        self.assertIn("TEST_CASE failed: TestCase dependency resolution failed.", test_state["error"]["message"])
+        self.assertEqual(failed_test_case_step["stepStatus"], "FAILED")
 
     def test_resume_retries_first_uncommitted_step_without_repeating_committed_work(self) -> None:
         class FailFirstAnalysisLLM(FakeLLM):
@@ -1085,6 +1107,25 @@ class WorkflowRunnerTests(unittest.TestCase):
             1,
         )
 
+    def test_ordinary_prompts_are_used_when_test_description_is_found(self) -> None:
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        llm = FakeLLM()
+
+        result = self._runner(
+            FakeResolver(),
+            llm,
+            continue_if_test_description_not_found=True,
+        ).start(str(self.summary))
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(
+            [stage for stage, _ in llm.calls],
+            ["VALIDATE_TEST_CASE", "ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
+        )
+        self.assertNotIn("специальный этап TERA", llm.prompts[1][1])
+        self.assertNotIn("специальный этап TERA", llm.prompts[2][1])
+
     def test_missing_description_skips_validation_and_continues_analysis_when_enabled(self) -> None:
         class HypothesisLLM(FakeLLM):
             def send(
@@ -1157,6 +1198,12 @@ class WorkflowRunnerTests(unittest.TestCase):
             "A service-side issue remains a possibility.",
         )
         self.assertEqual(llm.calls[0][1]["validationResult"], {"matrix": []})
+        self.assertIn("специальный этап TERA `ANALYZE_EXECUTION`", llm.prompts[0][1])
+        self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[1][1])
+        self.assertIn("один шаг TERA: PUBLISH", llm.prompts[2][1])
+        self.assertNotIn("специальный этап TERA", llm.prompts[2][1])
+        self.assertEqual(llm.calls[0][1]["inputs"]["testCase"], "test source")
+        self.assertEqual(json.loads(llm.calls[0][1]["inputs"]["testRunReport"])["name"], "TC-A")
 
     def test_resume_reuses_skipped_description_and_validation_steps(self) -> None:
         class FailFirstAnalysisLLM(FakeLLM):
@@ -1185,6 +1232,8 @@ class WorkflowRunnerTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual([stage for stage, _ in llm.calls], calls_before_resume + ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"])
+        self.assertIn("специальный этап TERA `ANALYZE_EXECUTION`", llm.prompts[-3][1])
+        self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[-2][1])
         resumed_state = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertEqual(
             [step["stepStatus"] for step in resumed_state["tests"][0]["workflow"]["steps"][:5]],

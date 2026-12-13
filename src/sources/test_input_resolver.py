@@ -410,14 +410,30 @@ class AllureGitLabTestInputResolver:
     def _find_local_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         if test_case is None:
             return []
-        repository_path = test_case.source_locator
         resolved: list[InputFile] = []
-        for specifier in self._extract_imports(test_case.content):
-            if specifier.startswith("@"):
-                continue
-            candidate = self._resolve_local_import(specifier, repository_path)
-            if candidate is not None and candidate.is_file() and not candidate.is_symlink():
-                resolved.append(_as_input_file(str(candidate.resolve()), self._read_local_file(candidate)))
+        root_path = Path(test_case.source_locator).expanduser()
+        if not root_path.is_absolute():
+            root_path = self.project_root / root_path
+        root_path = root_path.resolve()
+        seen_paths = {root_path}
+        pending: list[tuple[Path, bytes]] = [(root_path, test_case.content)]
+        pending_index = 0
+        while pending_index < len(pending):
+            importer_path, importer_content = pending[pending_index]
+            pending_index += 1
+            for specifier in self._extract_imports(importer_content):
+                if specifier.startswith("@"):
+                    continue
+                candidate = self._resolve_local_import(specifier, str(importer_path))
+                if candidate is None or not candidate.is_file() or candidate.is_symlink():
+                    continue
+                resolved_path = candidate.resolve()
+                if resolved_path in seen_paths:
+                    continue
+                seen_paths.add(resolved_path)
+                content = self._read_local_file(resolved_path)
+                resolved.append(_as_input_file(str(resolved_path), content))
+                pending.append((resolved_path, content))
         return resolved
 
     def _find_local_test_description(
@@ -893,32 +909,41 @@ class AllureGitLabTestInputResolver:
         if repository_path is None:
             return []
 
-        imports = self._extract_imports(test_case.content)
         resolved: list[InputFile] = []
-        seen_paths: set[str] = set()
-        for specifier in imports:
-            # Scoped package names (for example, @playwright/test) are external
-            # dependencies, even if a similarly named directory exists in repo.
-            if specifier.startswith("@"):
-                continue
-            if not specifier.startswith((".", "/")):
-                first_segment = specifier.replace("\\", "/").split("/", 1)[0]
-                if not self._repository_root_contains(first_segment):
+        root_path = posixpath.normpath(repository_path)
+        seen_paths = {root_path}
+        pending: list[tuple[str, bytes]] = [(root_path, test_case.content)]
+        pending_index = 0
+        while pending_index < len(pending):
+            importer_path, importer_content = pending[pending_index]
+            pending_index += 1
+            for specifier in self._extract_imports(importer_content):
+                # Scoped package names (for example, @playwright/test) are external
+                # dependencies, even if a similarly named directory exists in repo.
+                if specifier.startswith("@"):
                     continue
-            base_path = self._resolve_import_path(specifier, repository_path)
-            if base_path is None:
-                continue
-            found_path = self._find_import_file(base_path)
-            if found_path is None or found_path in seen_paths:
-                continue
-            seen_paths.add(found_path)
-            try:
-                content = self._download_repository_file(found_path)
-            except _GitLabPathNotFound:
-                # The file may have disappeared between tree listing and download.
-                continue
-            locator = self._repository_web_locator(found_path)
-            resolved.append(_as_input_file(locator, content))
+                if not specifier.startswith((".", "/")):
+                    first_segment = specifier.replace("\\", "/").split("/", 1)[0]
+                    if not self._repository_root_contains(first_segment):
+                        continue
+                base_path = self._resolve_import_path(specifier, importer_path)
+                if base_path is None:
+                    continue
+                found_path = self._find_import_file(base_path)
+                if found_path is None:
+                    continue
+                found_path = posixpath.normpath(found_path)
+                if found_path in seen_paths:
+                    continue
+                seen_paths.add(found_path)
+                try:
+                    content = self._download_repository_file(found_path)
+                except _GitLabPathNotFound:
+                    # The file may have disappeared between tree listing and download.
+                    continue
+                locator = self._repository_web_locator(found_path)
+                resolved.append(_as_input_file(locator, content))
+                pending.append((found_path, content))
         return resolved
 
     @classmethod

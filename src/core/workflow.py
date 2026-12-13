@@ -54,6 +54,10 @@ _PROMPT_FILES = {
     "PUBLISH": "publish.md",
     "REPORT": "report.md",
 }
+_PROMPT_FILES_WITHOUT_TEST_DESCRIPTION = {
+    "ANALYZE_EXECUTION": "analyze_execution_without_description.md",
+    "CLASSIFY_FAILURE": "classify_failure_without_description.md",
+}
 _REPORT_ATTEMPTS = 2
 _SENSITIVE_DEBUG_KEYS = (
     "access_key",
@@ -2851,6 +2855,10 @@ class WorkflowRunner:
                 prior_outputs=outputs,
                 prior_evidence=evidence_by_stage,
             )
+            use_test_case_based_prompt = (
+                self.continue_if_test_description_not_found
+                and description_step.get("stepStatus") == "SKIPPED"
+            )
             self._emit_event(
                 WorkflowEventType.LLM_REQUEST_STARTED,
                 "Отправляется запрос к LLM.",
@@ -2859,7 +2867,11 @@ class WorkflowRunner:
                 test_case_id=test["testCaseId"],
             )
             try:
-                response = self._call_stage(stage, context)
+                response = self._call_stage(
+                    stage,
+                    context,
+                    test_description_missing=use_test_case_based_prompt,
+                )
             except _CancellationRequested:
                 raise
             except Exception as exc:  # noqa: BLE001  # LLM stage failures are isolated to this test
@@ -3025,14 +3037,25 @@ class WorkflowRunner:
             context["priorEvidence"] = dict(prior_evidence)
         return context
 
-    def _call_stage(self, stage: str, context: Mapping[str, Any]) -> dict[str, Any]:
+    def _call_stage(
+        self,
+        stage: str,
+        context: Mapping[str, Any],
+        *,
+        test_description_missing: bool = False,
+    ) -> dict[str, Any]:
         """Load a phase prompt, call the LLM, and validate its typed response."""
         if self.llm_client is None:
             try:
                 self.llm_client = LLMClient()
             except Exception as exc:
                 raise WorkflowError(f"Cannot initialize LLM client: {exc}") from exc
-        prompt_path = _PROJECT_ROOT / "src" / "agents" / "prompts" / _PROMPT_FILES[stage]
+        prompt_file = (
+            _PROMPT_FILES_WITHOUT_TEST_DESCRIPTION.get(stage, _PROMPT_FILES[stage])
+            if test_description_missing
+            else _PROMPT_FILES[stage]
+        )
+        prompt_path = _PROJECT_ROOT / "src" / "agents" / "prompts" / prompt_file
         try:
             prompt = prompt_path.read_text(encoding="utf-8")
         except OSError as exc:

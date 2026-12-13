@@ -697,6 +697,39 @@ import { Missing } from '../Business/Missing';
         self.assertIn("TagHelper.ts", dependencies[0].source_locator)
         self.assertIn("CustomerOnboardingWorkflow.ts", dependencies[1].source_locator)
 
+    def test_gitlab_imports_are_resolved_recursively_without_duplicates_or_cycles(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        test_case = InputFile(
+            "https://git.example.test/group/project/-/blob/master/TestGeneration/tests/TestScenario/CreateRca.spec.ts",
+            b"import { A } from '../Business/A';\nimport { B } from '../Business/B';\n",
+        )
+        resolver._list_repository_tree = lambda path, **kwargs: {
+            "TestGeneration/tests/Business": [
+                {"type": "blob", "path": "TestGeneration/tests/Business/A.ts"},
+                {"type": "blob", "path": "TestGeneration/tests/Business/B.ts"},
+                {"type": "blob", "path": "TestGeneration/tests/Business/C.ts"},
+            ],
+        }.get(path, [])
+        resolver._download_repository_file = lambda path: {
+            "TestGeneration/tests/Business/A.ts": (
+                b"import { C } from './C';\nimport { B } from './B';\n"
+            ),
+            "TestGeneration/tests/Business/B.ts": b"import { A } from './A';\n",
+            "TestGeneration/tests/Business/C.ts": b"export const C = true;\n",
+        }[path]
+
+        dependencies = resolver._find_test_case_dependencies(test_case)
+
+        paths = [resolver._repository_path_from_locator(item.source_locator) for item in dependencies]
+        self.assertEqual(
+            paths,
+            [
+                "TestGeneration/tests/Business/A.ts",
+                "TestGeneration/tests/Business/B.ts",
+                "TestGeneration/tests/Business/C.ts",
+            ],
+        )
+
     def test_local_imports_can_resolve_outside_test_case_search_root(self) -> None:
         resolver = self._resolver(FakeHttp({}))
         scenario_directory = resolver.project_root / "TestGeneration" / "tests" / "TestScenario"
@@ -733,6 +766,34 @@ import { Missing } from '../Business/Missing';
                 str((shared_directory / "Runtime.ts").resolve()),
                 str((business_directory / "Workflow.ts").resolve()),
             },
+        )
+
+    def test_local_imports_are_resolved_recursively_without_duplicates_or_cycles(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        source_directory = resolver.project_root / "TestGeneration" / "tests" / "TestScenario"
+        source_directory.mkdir(parents=True)
+        case_path = source_directory / "Case.spec.ts"
+        first_path = source_directory / "First.ts"
+        second_path = source_directory / "Second.ts"
+        third_path = source_directory / "Third.ts"
+        case_path.write_text(
+            "import { First } from './First';\nimport { Second } from './Second';\n",
+            encoding="utf-8",
+        )
+        first_path.write_text(
+            "import { Third } from './Third';\nimport { Second } from './Second';\n",
+            encoding="utf-8",
+        )
+        second_path.write_text("import { First } from './First';\n", encoding="utf-8")
+        third_path.write_text("export const Third = true;\n", encoding="utf-8")
+
+        dependencies = resolver._find_local_test_case_dependencies(
+            InputFile(str(case_path), case_path.read_bytes())
+        )
+
+        self.assertEqual(
+            [Path(item.source_locator).name for item in dependencies],
+            ["First.ts", "Second.ts", "Third.ts"],
         )
 
     def test_local_import_resolution_rejects_paths_outside_project_root(self) -> None:
