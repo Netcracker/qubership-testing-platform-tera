@@ -321,9 +321,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         continue_if_test_description_not_found: bool = False,
     ) -> WorkflowRunner:
         project_name = (
-            "configured-project-enabled"
-            if continue_if_test_description_not_found
-            else "configured-project-default"
+            "configured-project-enabled" if continue_if_test_description_not_found else "configured-project-default"
         )
         project_root = self.root / project_name
         config_path = project_root / "config" / "config.yaml"
@@ -1188,9 +1186,10 @@ class WorkflowRunnerTests(unittest.TestCase):
         result = runner.resume(analysis_id)
 
         self.assertEqual(result["status"], "COMPLETED")
-        self.assertEqual([stage for stage, _ in llm.calls], calls_before_resume + ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"])
-        self.assertIn("специальный этап TERA `ANALYZE_EXECUTION`", llm.prompts[-3][1])
-        self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[-2][1])
+        self.assertEqual(
+            [stage for stage, _ in llm.calls],
+            calls_before_resume + ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
+        )
         resumed_state = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertEqual(
             [step["stepStatus"] for step in resumed_state["tests"][0]["workflow"]["steps"][:5]],

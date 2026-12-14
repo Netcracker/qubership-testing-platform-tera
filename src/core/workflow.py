@@ -612,60 +612,44 @@ class WorkflowRunner:
             if selected_state is None:
                 raise WorkflowError(f"Test case '{test_case_id}' is not in the saved analysis queue.")
             if all(step.get("stepCommitted") for step in selected_state["workflow"]["steps"]):
-                report_retry_for_case = (
-                    state.get("resume", {}).get("reportTestCaseId") == test_case_id
-                    and not state["orchestration"]["steps"][3].get("stepCommitted")
-                )
-                if not report_retry_for_case:
-                    raise WorkflowError(f"Test case '{test_case_id}' has no uncommitted step to resume.")
-            if provided_sources:
-                input_steps = {
-                    step["stepType"]: step
-                    for step in selected_state["workflow"]["steps"]
-                    if step["stepType"] in _INPUT_PHASES
-                }
-                first_uncommitted = next(
-                    (
-                        step
-                        for step in selected_state["workflow"]["steps"]
-                        if not step.get("stepCommitted")
-                    ),
-                    None,
-                )
-                first_provided_index = min(_INPUT_PHASES.index(phase) for phase in provided_sources)
-                if first_uncommitted is None or first_uncommitted["stepType"] != _INPUT_PHASES[first_provided_index]:
-                    raise WorkflowError("A provided input must match the first uncommitted input step.")
-                for phase, locator in provided_sources.items():
-                    source_locator = locator.strip()
-                    scheme = urlsplit(source_locator).scheme.casefold()
-                    if re.match(r"^[a-zA-Z]:[\\/]", source_locator):
-                        scheme = ""
-                    if scheme not in {"", "file", "http", "https"}:
-                        raise WorkflowError("Provided test input must be a local path or HTTP(S) URL.")
-                    if scheme in {"http", "https"} and not urlsplit(source_locator).netloc:
-                        raise WorkflowError("Provided test input URL is invalid.")
-                    if phase not in input_steps or input_steps[phase].get("stepCommitted"):
-                        raise WorkflowError(f"{phase} is already committed and cannot be replaced during resume.")
-                last_provided_index = max(_INPUT_PHASES.index(phase) for phase in provided_sources)
-                expected_phases = [
-                    phase
-                    for phase in _INPUT_PHASES[first_provided_index : last_provided_index + 1]
-                    if not input_steps[phase].get("stepCommitted")
-                ]
-                if list(provided_sources) != expected_phases:
-                    raise WorkflowError("Provide every consecutive uncommitted test input step in workflow order.")
+                raise WorkflowError(f"Test case '{test_case_id}' has no uncommitted step to resume.")
+            if test_description_source is not None:
+                description_locator = test_description_source.strip()
+                scheme = urlsplit(description_locator).scheme.casefold()
+                if scheme not in {"", "file", "http", "https"}:
+                    raise WorkflowError("TestDescription source must be a local path or HTTPS GitLab URL.")
+                if scheme == "http":
+                    raise WorkflowError("TestDescription locator must not use HTTP.")
+                if scheme == "https":
+                    configured_host = None
+                    resolver_config = getattr(self.input_resolver, "git_url", None)
+                    if isinstance(resolver_config, str):
+                        configured_host = urlsplit(resolver_config)
+                    source_host = urlsplit(description_locator)
+                    if configured_host is None or (source_host.scheme, source_host.netloc) != (
+                        configured_host.scheme,
+                        configured_host.netloc,
+                    ):
+                        raise WorkflowError("TestDescription URL must use the configured GitLab host.")
+                description_step = selected_state["workflow"]["steps"][_INPUT_PHASES.index("DESCRIPTION")]
+                if description_step.get("stepCommitted"):
+                    raise WorkflowError(
+                        f"TestDescription for test case '{test_case_id}' is already"
+                        " committed and cannot be replaced during resume."
+                    )
+                source = description_locator
+                if not source:
+                    raise WorkflowError("TestDescription source must not be empty.")
+                selected_test = next(test for test in tests if test["testCaseId"] == test_case_id)
+                selected_entry = selected_test["summaryEntry"]
+                selected_entry = dict(selected_entry)
+                selected_entry["testDescription"] = source
+                selected_test["summaryEntry"] = selected_entry
         else:
             selected_state = None
 
         next_step = (
-            next(
-                (
-                    step
-                    for step in selected_state["workflow"]["steps"]
-                    if not step.get("stepCommitted")
-                ),
-                None,
-            )
+            next(step for step in selected_state["workflow"]["steps"] if not step.get("stepCommitted"))
             if selected_state is not None
             else self._next_uncommitted_step(state)
         )
@@ -707,9 +691,7 @@ class WorkflowRunner:
                     item["missingInformation"] = []
                 break
         elif next_step.get("testCaseId") is not None:
-            state_test = next(
-                item for item in state["tests"] if item["testCaseId"] == next_step["testCaseId"]
-            )
+            state_test = next(item for item in state["tests"] if item["testCaseId"] == next_step["testCaseId"])
             state_test["analysisStatus"] = "IN_PROGRESS"
             state_test["workflow"]["planStatus"] = "ACTIVE"
             state_test["error"] = None
@@ -790,7 +772,8 @@ class WorkflowRunner:
         state["artifacts"] = [
             artifact
             for artifact in state["artifacts"]
-            if artifact.get("artifactId") not in {"artifact-publish-step", "artifact-analysis-result"}
+            if artifact.get("artifactId")
+            not in {"artifact-publish-step", "artifact-analysis-result", "artifact-analysis-report"}
         ]
 
     def _find_analysis_directory(self, analysis_id: str) -> Path:
@@ -1295,18 +1278,14 @@ class WorkflowRunner:
                 state["resume"]["resumeFromTestCaseId"] = None
                 state["resume"]["resumeFromStepId"] = None
             else:
-                selected_state = next(
-                    item for item in state["tests"] if item["testCaseId"] == selected_test_case_id
-                )
+                selected_state = next(item for item in state["tests"] if item["testCaseId"] == selected_test_case_id)
                 selected_step = next(
                     (step for step in selected_state["workflow"]["steps"] if not step["stepCommitted"]),
                     None,
                 )
                 state["resume"]["allowed"] = selected_step is not None
                 state["resume"]["reason"] = (
-                    "Addressed resume is processing the selected test case."
-                    if selected_step is not None
-                    else None
+                    "Addressed resume is processing the selected test case." if selected_step is not None else None
                 )
                 state["resume"]["resumeFromTestCaseId"] = selected_test_case_id if selected_step else None
                 state["resume"]["resumeFromStepId"] = selected_step["stepId"] if selected_step else None
@@ -1408,8 +1387,6 @@ class WorkflowRunner:
                         test_state=test_state,
                         provided_sources=test.get("providedInputSources", {}),
                     )
-                except _CancellationRequested:
-                    raise
                 except (_TestCaseProcessingError, TestInputResolutionError) as exc:
                     self._record_test_case_error(store, state, test, test_state, exc)
                     self._active_test_case_id = None
@@ -1464,8 +1441,6 @@ class WorkflowRunner:
                         test_state=test_state,
                         inputs=inputs["contents"],
                     )
-                except _CancellationRequested:
-                    raise
                 except _TestCaseProcessingError as exc:
                     self._record_test_case_error(store, state, test, test_state, exc)
                     self._active_test_case_id = None
@@ -1478,8 +1453,7 @@ class WorkflowRunner:
                     test_state["workflow"]["updatedAt"] = _utc_now()
                     previous_completed_tests = state["progress"]["completedTests"]
                     state["progress"]["completedTests"] = sum(
-                        all(step.get("stepCommitted") for step in case["workflow"]["steps"])
-                        for case in state["tests"]
+                        all(step.get("stepCommitted") for step in case["workflow"]["steps"]) for case in state["tests"]
                     )
                     previous_checkpoint = json.loads(json.dumps(state["checkpoint"]))
                     previous_progress = json.loads(json.dumps(state["progress"]))
@@ -1530,17 +1504,14 @@ class WorkflowRunner:
                         else self._incomplete_test_result(test, test_state)
                     )
             publish_tests = [
-                test
-                for test in tests
-                if target_status == "COMPLETED" or test["committedResult"] is not None
+                test for test in tests if target_status == "COMPLETED" or test["committedResult"] is not None
             ]
             if unfinished_tests:
                 state["queue"]["currentIndex"] = min(item["executionOrder"] - 1 for item in unfinished_tests)
                 state["progress"]["currentTestId"] = None
                 state["progress"]["currentStepId"] = None
                 state["progress"]["completedTests"] = sum(
-                    all(step.get("stepCommitted") for step in item["workflow"]["steps"])
-                    for item in state["tests"]
+                    all(step.get("stepCommitted") for step in item["workflow"]["steps"]) for item in state["tests"]
                 )
                 first_pending_test = min(unfinished_tests, key=lambda item: item["executionOrder"])
                 first_pending = next(
@@ -1583,7 +1554,6 @@ class WorkflowRunner:
                     self._finish_publish_state(
                         store=store,
                         state=state,
-                        tests=tests,
                         publish_step=publish_step,
                         result_ref=result_ref,
                         target_status=str(result.get("analysisStatus", target_status)),
@@ -1718,9 +1688,7 @@ class WorkflowRunner:
                     self._raise_if_cancel_requested()
                     state["progress"]["currentStepId"] = None
                     state["checkpoint"]["activeStepId"] = None
-                    state["orchestration"]["planStatus"] = (
-                        "COMPLETED" if target_status == "COMPLETED" else "PAUSED"
-                    )
+                    state["orchestration"]["planStatus"] = "COMPLETED" if target_status == "COMPLETED" else "PAUSED"
                     self._write_state(store, state)
                 if report_step["stepStatus"] == "FAILED":
                     self._allow_report_resume(state, test_case_id=report_test_case_id)
@@ -1841,8 +1809,7 @@ class WorkflowRunner:
         state["progress"]["currentStepId"] = None
         state["progress"]["currentTestId"] = None
         state["progress"]["completedTests"] = sum(
-            all(item.get("stepCommitted") for item in case["workflow"]["steps"])
-            for case in state["tests"]
+            all(item.get("stepCommitted") for item in case["workflow"]["steps"]) for case in state["tests"]
         )
         unfinished_orders = [
             int(case["executionOrder"]) - 1
@@ -1864,9 +1831,7 @@ class WorkflowRunner:
             "reason": "One or more test cases have an uncommitted step.",
             "resumeFromTestCaseId": first_unfinished_test["testCaseId"],
             "resumeFromStepId": next(
-                item["stepId"]
-                for item in first_unfinished_test["workflow"]["steps"]
-                if not item.get("stepCommitted")
+                item["stepId"] for item in first_unfinished_test["workflow"]["steps"] if not item.get("stepCommitted")
             ),
             "lastResumeAt": state["resume"].get("lastResumeAt"),
             "invalidatedSteps": [],
@@ -1900,7 +1865,14 @@ class WorkflowRunner:
             elif step.get("stepStatus") == "FAILED":
                 missing = self._merge_missing(
                     missing,
-                    [{"item": step.get("stepType", "test input"), "reason": (step.get("error") or {}).get("message", "Test case processing failed."), "required": True, "correlationId": None}],
+                    [
+                        {
+                            "item": step.get("stepType", "test input"),
+                            "reason": (step.get("error") or {}).get("message", "Test case processing failed."),
+                            "required": True,
+                            "correlationId": None,
+                        }
+                    ],
                 )
         has_started_step = any(step.get("stepStatus") != "PENDING" for step in steps)
         return {
@@ -1909,7 +1881,9 @@ class WorkflowRunner:
             "analysisStatus": (
                 "FAILED"
                 if any(step.get("stepStatus") == "FAILED" for step in steps)
-                else "IN_PROGRESS" if has_started_step else "PENDING"
+                else "IN_PROGRESS"
+                if has_started_step
+                else "PENDING"
             ),
             "validation": dict(test_state.get("validation", {"status": "NOT_PERFORMED", "coverage": None})),
             "diagnosis": None,
@@ -2394,7 +2368,7 @@ class WorkflowRunner:
                     )
             except _CancellationRequested:
                 raise
-            except Exception as exc:  # noqa: BLE001  # resolver failures belong to this test only
+            except Exception as exc:  # resolver failures belong to this test only
                 raise _TestCaseProcessingError("Test input resolution failed.") from exc
             self._raise_if_cancel_requested()
             input_name = input_names[phase]
@@ -2476,7 +2450,7 @@ class WorkflowRunner:
                     )
                 except _CancellationRequested:
                     raise
-                except Exception as exc:  # noqa: BLE001  # resolver failures belong to this test only
+                except Exception as exc:  # resolver failures belong to this test only
                     raise _TestCaseProcessingError("TestCase dependency resolution failed.") from exc
                 self._raise_if_cancel_requested()
                 if not isinstance(dependencies, (list, tuple)) or any(
@@ -2753,9 +2727,7 @@ class WorkflowRunner:
         )
         state["progress"]["currentTestId"] = None
         unfinished_tests = [
-            case
-            for case in state["tests"]
-            if not all(item.get("stepCommitted") for item in case["workflow"]["steps"])
+            case for case in state["tests"] if not all(item.get("stepCommitted") for item in case["workflow"]["steps"])
         ]
         if unfinished_tests:
             first_unfinished = min(unfinished_tests, key=lambda case: case["executionOrder"])
@@ -2875,7 +2847,7 @@ class WorkflowRunner:
                 )
             except _CancellationRequested:
                 raise
-            except Exception as exc:  # noqa: BLE001  # LLM stage failures are isolated to this test
+            except Exception as exc:  # LLM stage failures are isolated to this test
                 raise _TestCaseProcessingError(f"{stage} failed.") from exc
             self._raise_if_cancel_requested()
             self._emit_event(
@@ -2909,7 +2881,7 @@ class WorkflowRunner:
                         self._registry,
                     )
                     step_output = {"diagnosis": output["diagnosis"]}
-            except Exception as exc:  # noqa: BLE001  # response parsing/validation failures belong to this test
+            except Exception as exc:  # response parsing/validation failures belong to this test
                 raise _TestCaseProcessingError(f"Invalid {stage} response.") from exc
             self._raise_if_cancel_requested()
             with self.cancellation_lock:
@@ -3091,7 +3063,6 @@ class WorkflowRunner:
         *,
         store: LocalAnalysisStore,
         state: dict[str, Any],
-        tests: list[dict[str, Any]],
         publish_step: dict[str, Any],
         result_ref: str,
         target_status: str = "COMPLETED",
@@ -3122,14 +3093,13 @@ class WorkflowRunner:
         state["progress"]["currentTestId"] = None
         state["progress"]["currentStepId"] = None
         state["progress"]["completedTests"] = sum(
-            all(step.get("stepCommitted") for step in test_state["workflow"]["steps"])
-            for test_state in state["tests"]
+            all(step.get("stepCommitted") for step in test_state["workflow"]["steps"]) for test_state in state["tests"]
         )
         state["orchestration"]["planStatus"] = "COMPLETED" if target_status == "COMPLETED" else "PAUSED"
-        state["orchestration"]["steps"][1]["stepStatus"] = "COMPLETED" if target_status == "COMPLETED" else "IN_PROGRESS"
-        state["orchestration"]["steps"][1]["completedAt"] = (
-            _utc_now() if target_status == "COMPLETED" else None
+        state["orchestration"]["steps"][1]["stepStatus"] = (
+            "COMPLETED" if target_status == "COMPLETED" else "IN_PROGRESS"
         )
+        state["orchestration"]["steps"][1]["completedAt"] = _utc_now() if target_status == "COMPLETED" else None
         state["orchestration"]["steps"][2]["stepStatus"] = "COMPLETED"
         state["checkpoint"]["activeTestCaseId"] = None
         state["checkpoint"]["activeStepId"] = None
@@ -3404,7 +3374,6 @@ class WorkflowRunner:
             self._finish_publish_state(
                 store=store,
                 state=state,
-                tests=tests,
                 publish_step=publish_step,
                 result_ref=result_ref,
                 target_status=target_status,

@@ -33,5 +33,6 @@ Identify the conflict and ask for clarification.
 - Inspect existing code before modifying it.
 - Prefer minimal changes.
 - Preserve existing functionality.
-- Verify changes with relevant tests.
+- Verify changes with relevant tests and the CI linters (see workflow.md,
+  Verification) before committing.
 - Report modified files and test results.

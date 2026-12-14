@@ -142,11 +142,7 @@ class ProgressBridgeReporterTests(unittest.TestCase):
         )
 
         state = json.loads(self.state_path.read_text(encoding="utf-8"))
-        phase = next(
-            entry
-            for entry in state["entries"].values()
-            if entry.get("title") == "Загрузка TestDescription"
-        )
+        phase = next(entry for entry in state["entries"].values() if entry.get("title") == "Загрузка TestDescription")
         self.assertEqual(phase["status"], "done")
         self.assertEqual(phase["progress"], 1.0)
 
