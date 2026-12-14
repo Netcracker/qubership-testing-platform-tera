@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 from src.config.config import Config
@@ -54,7 +56,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
             "git:\n"
             "  url: https://git.example.test\n"
             "  token: ${GITLAB_TOKEN}\n"
-            "  project_id: group/project\n"
+            "  project_path: group/project\n"
             "  branch: master\n"
         )
         self.config_path.write_text(config_text, encoding="utf-8")
@@ -97,6 +99,92 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertEqual(result.content, b"test source")
         self.assertEqual(result.source_locator, locator)
         self.assertEqual(http.requests[0][1], {"PRIVATE-TOKEN": "test-token", "Accept": "application/json"})
+
+    def test_shallow_clone_uses_configured_project_and_branch_and_is_removed(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        analysis_directory = Path(self.temporary_directory.name) / "analysis" / "analysis-id"
+        analysis_directory.mkdir(parents=True)
+        clone_directory = analysis_directory / "clone"
+        summary = {"_tera_summary_source": "https://results.example.test/summary.json"}
+
+        def fake_clone(*args, **kwargs):
+            command = args[0]
+            self.assertIn("--depth", command)
+            self.assertEqual(command[command.index("--depth") + 1], "1")
+            self.assertEqual(command[command.index("--branch") + 1], "master")
+            self.assertEqual(command[-2], "https://git.example.test/group/project.git")
+            self.assertEqual(command[-1], str(clone_directory))
+            self.assertNotIn("test-token", " ".join(command))
+            authorization = kwargs["env"]["GIT_CONFIG_VALUE_0"].partition("Basic ")[2]
+            self.assertEqual(base64.b64decode(authorization), b"oauth2:test-token")
+            (clone_directory / ".git").mkdir(parents=True)
+            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
+            test_case_path = clone_directory / "TestGeneration/tests/TestScenario/case.ts"
+            test_case_path.parent.mkdir(parents=True)
+            test_case_path.write_text("import './helper';", encoding="utf-8")
+            (test_case_path.parent / "helper.ts").write_text("export {};", encoding="utf-8")
+            description_path = clone_directory / "TestGeneration/tests/TestDesign/case-test-description.md"
+            description_path.parent.mkdir(parents=True)
+            description_path.write_text("description", encoding="utf-8")
+
+        with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone) as clone:
+            resolver.prepare_repository(analysis_directory, summary)
+
+        self.assertEqual(clone.call_count, 1)
+        report = json.dumps({"labels": [{"name": "suite", "value": "case.ts"}]}).encode()
+        test_case = resolver._find_test_case(report)
+        self.assertIsNotNone(test_case)
+        self.assertEqual(test_case.content, b"import './helper';")
+        dependencies = resolver._find_test_case_dependencies(test_case)
+        self.assertEqual([item.content for item in dependencies], [b"export {};"])
+        description = resolver._find_test_description({}, test_case)
+        self.assertIsNotNone(description)
+        self.assertEqual(description.content, b"description")
+
+        resolver.git_token = ""
+        with patch("src.sources.test_input_resolver.subprocess.run", side_effect=AssertionError("clone repeated")):
+            resolver.prepare_repository(analysis_directory, summary)
+
+        resumed_test_case = resolver._find_test_case(report)
+        self.assertIsNotNone(resumed_test_case)
+        self.assertEqual(resumed_test_case.content, b"import './helper';")
+
+        resolver.cleanup_repository(analysis_directory)
+
+        self.assertFalse(clone_directory.exists())
+
+    def test_repository_preparation_skips_local_summary_without_changing_local_search(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        analysis_directory = Path(self.temporary_directory.name) / "analysis" / "analysis-id"
+        analysis_directory.mkdir(parents=True)
+        resolver.prepare_repository(
+            analysis_directory,
+            {"_tera_summary_source": str(Path(self.temporary_directory.name) / "summary.json")},
+        )
+        self.assertFalse((analysis_directory / "clone").exists())
+
+    def test_incomplete_existing_clone_is_removed_before_retry(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        analysis_directory = Path(self.temporary_directory.name) / "analysis" / "analysis-id"
+        analysis_directory.mkdir(parents=True)
+        clone_directory = analysis_directory / "clone"
+        (clone_directory / ".git").mkdir(parents=True)
+        (clone_directory / ".git" / "config").write_text("incomplete", encoding="utf-8")
+
+        def fake_clone(*args, **kwargs):
+            del args, kwargs
+            self.assertFalse((clone_directory / ".git" / "config").exists())
+            (clone_directory / ".git").mkdir(parents=True)
+            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
+
+        with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone) as clone:
+            resolver.prepare_repository(
+                analysis_directory,
+                {"_tera_summary_source": "https://results.example.test/summary.json"},
+            )
+
+        self.assertEqual(clone.call_count, 1)
+        self.assertTrue((clone_directory / ".git" / "tera-clone-complete").is_file())
 
     def test_http_test_run_search_uses_run_root_for_nested_summary(self) -> None:
         summary_url = (
@@ -531,7 +619,7 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertFalse(s3.listed)
 
-    def test_finds_matching_allure_report_and_gitlab_test_case(self) -> None:
+    def test_finds_matching_allure_report_and_cloned_test_case(self) -> None:
         summary_url = (
             "https://results.example.test/Result/CI-Ivory/2026-12-03/11-42-08/"
             "email-notification-generated/email-notification-results-generated.json"
@@ -547,56 +635,35 @@ class AllureGitLabResolverTests(unittest.TestCase):
                 "labels": [{"name": "suite", "value": "CreateRca.spec.ts"}],
             }
         ).encode()
-        project = quote("group/project", safe="")
-        tree_url = (
-            f"https://git.example.test/api/v4/projects/{project}/repository/tree?"
-            "path=TestGeneration%2Ftests%2FTestScenario&ref=master&recursive=true"
-            "&per_page=100&page=1"
-        )
-        description_tree_url = (
-            f"https://git.example.test/api/v4/projects/{project}/repository/tree?"
-            "path=TestGeneration%2Ftests%2FTestDesign&ref=master&recursive=true"
-            "&per_page=100&page=1"
-        )
-        tree = json.dumps(
-            [
-                {
-                    "type": "blob",
-                    "path": "TestGeneration/tests/TestScenario/CreateRca.spec.ts",
-                }
-            ]
-        ).encode()
-        description_tree = json.dumps(
-            [
-                {
-                    "type": "blob",
-                    "path": ("TestGeneration/tests/TestDesign/CreateRca.spec-test-description.md"),
-                }
-            ]
-        ).encode()
-        description_raw_url = (
-            f"https://git.example.test/api/v4/projects/{project}/repository/files/"
-            "TestGeneration%2Ftests%2FTestDesign%2FCreateRca.spec-test-description.md"
-            "/raw?ref=master"
-        )
-        raw_url = (
-            f"https://git.example.test/api/v4/projects/{project}/repository/files/"
-            "TestGeneration%2Ftests%2FTestScenario%2FCreateRca.spec.ts/raw?ref=master"
-        )
         test_case = b"test source"
         http = FakeHttp(
             {
                 allure_directory: (listing, {}),
                 first_report_url: (first_report, {}),
                 matched_report_url: (matched_report, {}),
-                tree_url: (tree, {"X-Next-Page": ""}),
-                description_tree_url: (description_tree, {"X-Next-Page": ""}),
-                raw_url: (test_case, {}),
-                description_raw_url: (b"test description", {}),
             }
         )
+        resolver = self._resolver(http)
+        analysis_directory = Path(self.temporary_directory.name) / "analysis" / "analysis-id"
+        analysis_directory.mkdir(parents=True)
+        clone_directory = analysis_directory / "clone"
 
-        result = self._resolver(http).resolve(
+        def fake_clone(*args, **kwargs):
+            del args, kwargs
+            (clone_directory / ".git").mkdir(parents=True)
+            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
+            scenario_path = clone_directory / "TestGeneration/tests/TestScenario/CreateRca.spec.ts"
+            scenario_path.parent.mkdir(parents=True)
+            scenario_path.write_bytes(test_case)
+            description_path = (
+                clone_directory / "TestGeneration/tests/TestDesign/CreateRca.spec-test-description.md"
+            )
+            description_path.parent.mkdir(parents=True)
+            description_path.write_bytes(b"test description")
+
+        with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone):
+            resolver.prepare_repository(analysis_directory, {"_tera_summary_source": summary_url})
+        result = resolver.resolve(
             {"test_name": "Create RCA with postpaid billing account"},
             {"_tera_summary_source": summary_url},
         )
@@ -609,15 +676,8 @@ class AllureGitLabResolverTests(unittest.TestCase):
         self.assertTrue(result["testDescription"].source_locator.endswith("CreateRca.spec-test-description.md"))
         self.assertEqual(result["testCaseDependencies"], [])
         self.assertEqual(
-            [request[0] for request in http.requests[:3]],
+            [locator for locator, _ in http.requests],
             [allure_directory, first_report_url, matched_report_url],
-        )
-        self.assertTrue(
-            all(
-                headers and headers.get("PRIVATE-TOKEN") == "test-token"
-                for locator, headers in http.requests
-                if "git.example.test/api/" in locator
-            )
         )
 
     def test_exact_name_must_match(self) -> None:

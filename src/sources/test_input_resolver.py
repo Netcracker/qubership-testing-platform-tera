@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import posixpath
 import re
+import shutil
+import subprocess
 from collections.abc import Callable, Mapping
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
@@ -125,7 +129,9 @@ class AllureGitLabTestInputResolver:
         self.git_url = self._required_string(git, "url").rstrip("/")
         if urlsplit(self.git_url).scheme.casefold() != "https":
             raise ValueError("git.url must use HTTPS to protect the GitLab token.")
-        self.project_id = self._required_string(git, "project_id")
+        self.project_path = self._required_string(git, "project_path").strip("/")
+        if not self.project_path or any(part in {".", ".."} for part in self.project_path.split("/")):
+            raise ValueError("git.project_path must be a repository path without dot components.")
         self.branch = self._required_string(git, "branch")
         token = git.get("token")
         self.git_token = token.strip() if isinstance(token, str) else ""
@@ -152,6 +158,106 @@ class AllureGitLabTestInputResolver:
             )
         )
         self._repository_tree_cache: dict[str, list[dict[str, Any]]] = {}
+        self._clone_directory: Path | None = None
+
+    def prepare_repository(self, analysis_directory: Path, summary: Mapping[str, Any]) -> None:
+        """Create the analysis-local shallow clone for remote summaries."""
+        self._clone_directory = None
+        _, summary_scheme = self._summary_context(summary)
+        if summary_scheme not in {"http", "https", "s3"}:
+            return
+
+        analysis_path = analysis_directory.resolve()
+        clone_directory = analysis_path / "clone"
+        if clone_directory.is_symlink():
+            raise TestInputResolutionError("Analysis clone path must not be a symbolic link.")
+        if clone_directory.exists():
+            if clone_directory.resolve().parent != analysis_path:
+                raise TestInputResolutionError("Analysis clone path escapes its analysis directory.")
+            git_metadata = clone_directory / ".git"
+            completion_marker = git_metadata / "tera-clone-complete"
+            if (
+                not git_metadata.is_symlink()
+                and completion_marker.is_file()
+                and not completion_marker.is_symlink()
+            ):
+                self._clone_directory = clone_directory.resolve()
+                self._repository_tree_cache.clear()
+                return
+            if (clone_directory / ".git").is_dir():
+                shutil.rmtree(clone_directory)
+            else:
+                raise TestInputResolutionError("Analysis clone path exists but is not a Git repository.")
+        if not self.git_token:
+            raise TestInputResolutionError("Set GITLAB_TOKEN to clone the private GitLab project.")
+
+        encoded_project_path = quote(self.project_path, safe="/")
+        clone_url = f"{self.git_url}/{encoded_project_path}.git"
+        parsed_git_url = urlsplit(self.git_url)
+        auth_scope = f"http.{parsed_git_url.scheme}://{parsed_git_url.netloc}/.extraHeader"
+        credentials = base64.b64encode(f"oauth2:{self.git_token}".encode("utf-8")).decode("ascii")
+        environment = os.environ.copy()
+        for name in tuple(environment):
+            if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":
+                environment.pop(name)
+        environment.pop("GIT_CONFIG_PARAMETERS", None)
+        environment.update(
+            {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": auth_scope,
+                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {credentials}",
+                "GIT_TERMINAL_PROMPT": "0",
+            }
+        )
+        try:
+            subprocess.run(
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--single-branch",
+                    "--branch",
+                    self.branch,
+                    "--no-tags",
+                    clone_url,
+                    str(clone_directory),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_seconds,
+                env=environment,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            if clone_directory.exists() and not clone_directory.is_symlink():
+                shutil.rmtree(clone_directory, ignore_errors=True)
+            raise TestInputResolutionError("Cannot clone the configured GitLab repository.") from exc
+
+        git_metadata = clone_directory / ".git"
+        if not git_metadata.is_dir() or git_metadata.is_symlink():
+            shutil.rmtree(clone_directory, ignore_errors=True)
+            raise TestInputResolutionError("Git clone completed without creating a repository.")
+        try:
+            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
+        except OSError as exc:
+            shutil.rmtree(clone_directory, ignore_errors=True)
+            raise TestInputResolutionError("Cannot mark the Git clone as complete.") from exc
+        self._clone_directory = clone_directory.resolve()
+        self._repository_tree_cache.clear()
+
+    def cleanup_repository(self, analysis_directory: Path) -> None:
+        """Remove this analysis' clone after REPORT, if it exists."""
+        analysis_path = analysis_directory.resolve()
+        clone_directory = analysis_path / "clone"
+        if clone_directory.is_symlink():
+            raise TestInputResolutionError("Analysis clone path must not be a symbolic link.")
+        if clone_directory.exists():
+            if clone_directory.resolve().parent != analysis_path:
+                raise TestInputResolutionError("Analysis clone path escapes its analysis directory.")
+            if (clone_directory / ".git").is_dir():
+                shutil.rmtree(clone_directory)
+        self._clone_directory = None
 
     def load_provided_input(
         self,
@@ -501,7 +607,7 @@ class AllureGitLabTestInputResolver:
             return _as_input_file(self._repository_web_locator(exact_path), content)
         if test_case is None:
             return None
-        if not self.git_token:
+        if self._clone_directory is None and not self.git_token:
             raise TestInputResolutionError("Set GITLAB_TOKEN to search the private GitLab project.")
 
         test_case_name = self._test_case_stem(test_case)
@@ -631,11 +737,11 @@ class AllureGitLabTestInputResolver:
         ):
             return None
         path = unquote(parsed.path if parsed.scheme else locator)
-        if parsed.scheme and f"/{self.project_id}/-/" not in path:
+        if parsed.scheme and f"/{self.project_path}/-/" not in path:
             return None
         for marker in (
-            f"/{self.project_id}/-/blob/{self.branch}/",
-            f"/{self.project_id}/-/raw/{self.branch}/",
+            f"/{self.project_path}/-/blob/{self.branch}/",
+            f"/{self.project_path}/-/raw/{self.branch}/",
         ):
             if marker in path:
                 return path.partition(marker)[2]
@@ -862,7 +968,7 @@ class AllureGitLabTestInputResolver:
             return None
         file_name = PurePosixPath(suite_name.replace("\\", "/")).name
 
-        if not self.git_token:
+        if self._clone_directory is None and not self.git_token:
             raise TestInputResolutionError("Set GITLAB_TOKEN to search the private GitLab project.")
 
         matches: list[str] = []
@@ -891,7 +997,14 @@ class AllureGitLabTestInputResolver:
             raise TestInputResolutionError(
                 f"GitLab TestCase '{path}' disappeared before it could be downloaded."
             ) from exc
-        web_locator = f"{self.git_url}/{self.project_id}/-/blob/{quote(self.branch, safe='')}/{quote(path, safe='/')}"
+        web_locator = (
+            self._repository_web_locator(path)
+            if self._clone_directory is not None
+            else (
+                f"{self.git_url}/{quote(self.project_path, safe='/')}/-/blob/"
+                f"{quote(self.branch, safe='')}/{quote(path, safe='/')}"
+            )
+        )
         return _as_input_file(web_locator, content)
 
     def _find_explicit_gitlab_artifact(self, locator: str) -> InputFile | None:
@@ -1050,7 +1163,8 @@ class AllureGitLabTestInputResolver:
         )
 
     def _repository_web_locator(self, path: str) -> str:
-        return f"{self.git_url}/{self.project_id}/-/blob/{quote(self.branch, safe='')}/{quote(path, safe='/')}"
+        project_path = quote(self.project_path, safe="/")
+        return f"{self.git_url}/{project_path}/-/blob/{quote(self.branch, safe='')}/{quote(path, safe='/')}"
 
     def _list_repository_tree(
         self,
@@ -1062,7 +1176,63 @@ class AllureGitLabTestInputResolver:
         cache_key = f"{path}\0{recursive}"
         if cache_key in self._repository_tree_cache:
             return self._repository_tree_cache[cache_key]
-        project = quote(self.project_id, safe="")
+        if self._clone_directory is not None:
+            directory = self._clone_path(path)
+            if directory is None or not directory.is_dir():
+                if missing_ok:
+                    self._repository_tree_cache[cache_key] = []
+                    return []
+                raise TestInputResolutionError(f"Cloned repository path '{path}' was not found.")
+            try:
+                if recursive:
+                    entries = []
+
+                    def raise_walk_error(error: OSError) -> None:
+                        raise error
+
+                    for current, directories, files in os.walk(
+                        directory,
+                        topdown=True,
+                        onerror=raise_walk_error,
+                        followlinks=False,
+                    ):
+                        current_path = Path(current)
+                        directories[:] = [
+                            name
+                            for name in directories
+                            if name != ".git" and not (current_path / name).is_symlink()
+                        ]
+                        entries.extend(
+                            {
+                                "type": "tree",
+                                "path": (current_path / name).relative_to(self._clone_directory).as_posix(),
+                            }
+                            for name in directories
+                        )
+                        entries.extend(
+                            {
+                                "type": "blob",
+                                "path": (current_path / name).relative_to(self._clone_directory).as_posix(),
+                            }
+                            for name in files
+                            if not (current_path / name).is_symlink()
+                        )
+                else:
+                    entries = [
+                        {
+                            "type": "tree" if candidate.is_dir() else "blob",
+                            "path": candidate.relative_to(self._clone_directory).as_posix(),
+                        }
+                        for candidate in directory.iterdir()
+                        if candidate.name != ".git"
+                        and not candidate.is_symlink()
+                        and (candidate.is_dir() or candidate.is_file())
+                    ]
+            except OSError as exc:
+                raise TestInputResolutionError(f"Cannot list cloned repository path '{path}': {exc}") from exc
+            self._repository_tree_cache[cache_key] = entries
+            return entries
+        project = quote(self.project_path, safe="")
         endpoint = f"{self.git_url}/api/v4/projects/{project}/repository/tree"
         page = 1
         entries: list[dict[str, Any]] = []
@@ -1101,7 +1271,12 @@ class AllureGitLabTestInputResolver:
                 raise TestInputResolutionError(f"GitLab returned an invalid X-Next-Page value: {next_page!r}.") from exc
 
     def _download_repository_file(self, path: str) -> bytes:
-        project = quote(self.project_id, safe="")
+        if self._clone_directory is not None:
+            candidate = self._clone_path(path)
+            if candidate is None or not candidate.is_file() or candidate.is_symlink():
+                raise _GitLabPathNotFound(path)
+            return self._read_local_file(candidate)
+        project = quote(self.project_path, safe="")
         file_path = quote(path, safe="")
         endpoint = (
             f"{self.git_url}/api/v4/projects/{project}/repository/files/"
@@ -1109,6 +1284,26 @@ class AllureGitLabTestInputResolver:
         )
         content, _ = self.http_get(endpoint, self._git_headers(), self.timeout_seconds)
         return content
+
+    def _clone_path(self, repository_path: str) -> Path | None:
+        """Resolve a repository-relative path without following symlinks out of clone."""
+        if self._clone_directory is None:
+            return None
+        normalized = repository_path.replace("\\", "/")
+        relative = PurePosixPath(normalized)
+        if relative.is_absolute() or any(part in {".", ".."} for part in relative.parts):
+            return None
+        candidate = self._clone_directory.joinpath(*relative.parts)
+        current = self._clone_directory
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                return None
+        try:
+            candidate.resolve().relative_to(self._clone_directory)
+        except (OSError, ValueError):
+            return None
+        return candidate
 
     def _git_headers(self) -> dict[str, str]:
         if not self.git_token:

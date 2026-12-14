@@ -36,7 +36,7 @@ resumes from its first uncommitted step. The lifecycle status alone does not dec
   TERA calls `responses.create` and validates each answer against
   [`docs/schemas/llm-stage-response.schema.json`](docs/schemas/llm-stage-response.schema.json).
 - Access to the sources the summary refers to: a local directory, an HTTP(S) host, or S3, plus the
-  GitLab Repository API when the summary is remote.
+  GitLab repository for a shallow clone when the summary is remote.
 
 ## Installation
 
@@ -67,7 +67,7 @@ set resolves to an empty string.
 | Variable | Used for |
 | --- | --- |
 | `LLM_API_KEY`, `LLM_HOST`, `LLM_MODEL` | Endpoint, API key, and model name. `TERA_LLM_API_KEY`, `TERA_LLM_HOST`, and `TERA_LLM_MODEL` override the file values. |
-| `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_ID`, `GITLAB_BRANCH` | GitLab Repository API access for TestCase and TestDescription in remote modes. The token is not sent to an Allure host. |
+| `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_PATH`, `GITLAB_BRANCH` | Доступ к репозиторию GitLab. Для удалённого summary создаётся shallow clone в каталоге анализа; токен не отправляется на хост Allure. |
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` | Reading the summary and the test run from S3. |
 | `PROGRESS_STATE_PATH` | Progress state file. The default is `~/.opencode-progress-state.json`. |
 
@@ -127,6 +127,7 @@ analysis/{YYYY-MM-DD}/{analysisId}/
   analysis-context.json      # state and checkpoint, source of truth for resume
   analysis_result.json      # written after PUBLISH
   analysis_report.md        # written after REPORT
+  clone/                    # shallow clone; удаляется после REPORT, если входные шаги завершены
   workflow-events.jsonl     # observability journal, not replayed on resume
   inputs/
     {summary file name}

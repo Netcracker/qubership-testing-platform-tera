@@ -39,7 +39,7 @@
         "sourceLocator": {
           "type": "string",
           "minLength": 1,
-          "description": "Исходный locator или locator относительно контекста источника. Локальные и прямые HTTP(S)-источники разрешает Python Core; S3 — через AWS SDK; GitLab locator-ы TestCase разрешаются Python Core через GitLab Repository API. Для связанной группы отчётов locator может быть задан относительно логически связанного каталога выполнения. Locator не содержит credentials или секреты."
+          "description": "Исходный locator или locator относительно контекста источника. Локальные и прямые HTTP(S)-источники разрешает Python Core; S3 — через AWS SDK; файлы TestCase для удалённого summary читаются Python Core из shallow clone настроенного GitLab-репозитория. Для связанной группы отчётов locator может быть задан относительно логически связанного каталога выполнения. Locator не содержит credentials или секреты."
         },
         "snapshotRef": { "$ref": "#/$defs/opaqueFileRef" },
         "sourceHash": {

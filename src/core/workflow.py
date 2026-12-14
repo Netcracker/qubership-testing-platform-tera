@@ -1504,15 +1504,41 @@ class WorkflowRunner:
             result_summary=f"Тестов в очереди: {len(tests)}",
             next_step="PROCESS_TESTS" if tests else "PUBLISH",
         )
-        self._emit_event(
-            WorkflowEventType.PHASE_STARTED,
-            "Начата последовательная обработка очереди тестов.",
-            phase="PROCESS_TESTS",
-            analysis_id=analysis_id,
-            result_summary=f"Тестов в очереди: {len(tests)}",
-            next_step="Первый тест" if tests else "PUBLISH",
-        )
         try:
+            repository_preparer = getattr(self.input_resolver, "prepare_repository", None)
+            summary_scheme = _locator_scheme(str(prepared.get("summarySource", "")))
+            needs_test_processing = any(
+                any(not step.get("stepCommitted") for step in test_state["workflow"]["steps"][: len(_INPUT_PHASES)])
+                and (selected_test_case_id is None or test_state["testCaseId"] == selected_test_case_id)
+                for test_state in state["tests"]
+            )
+            remote_summary = summary_scheme in {"http", "https", "s3"}
+            if callable(repository_preparer) and needs_test_processing and remote_summary:
+                self._active_phase_name = "PREPARE"
+                self._emit_event(
+                    WorkflowEventType.PHASE_STARTED,
+                    "Клонирование репозитория для подготовки входов.",
+                    phase="PREPARE",
+                    analysis_id=analysis_id,
+                    next_step="TEST_RUN / TEST_CASE / DESCRIPTION",
+                )
+                repository_preparer(analysis_directory, summary)
+                self._emit_event(
+                    WorkflowEventType.PHASE_COMPLETED,
+                    "Репозиторий подготовлен для поиска входных файлов.",
+                    phase="PREPARE",
+                    analysis_id=analysis_id,
+                    result_summary="Shallow clone создан или восстановлен.",
+                    next_step="PROCESS_TESTS",
+                )
+            self._emit_event(
+                WorkflowEventType.PHASE_STARTED,
+                "Начата последовательная обработка очереди тестов.",
+                phase="PROCESS_TESTS",
+                analysis_id=analysis_id,
+                result_summary=f"Тестов в очереди: {len(tests)}",
+                next_step="Первый тест" if tests else "PUBLISH",
+            )
             for index, test in enumerate(tests):
                 self._raise_if_cancel_requested()
                 self._active_phase_name = "PROCESS_TESTS"
@@ -1916,6 +1942,20 @@ class WorkflowRunner:
                     self._allow_report_resume(state, test_case_id=report_test_case_id)
                     report = None
                     report_ref = None
+            repository_cleanup = getattr(self.input_resolver, "cleanup_repository", None)
+            pending_input_steps = any(
+                not step.get("stepCommitted")
+                for test_state in state["tests"]
+                for step in test_state["workflow"]["steps"][: len(_INPUT_PHASES)]
+            )
+            if callable(repository_cleanup) and remote_summary and not pending_input_steps:
+                try:
+                    repository_cleanup(analysis_directory)
+                except Exception as exc:  # cleanup must not invalidate a committed REPORT
+                    _LOGGER.warning(
+                        "Cannot remove analysis clone after REPORT (%s).",
+                        type(exc).__name__,
+                    )
             _LOGGER.info("Analysis workflow completed.")
             if target_status == "COMPLETED":
                 self._emit_event(
@@ -2491,7 +2531,7 @@ class WorkflowRunner:
                 WorkflowEventType.PHASE_STARTED,
                 {
                     "TEST_RUN": "Загрузка отчёта TestRun.",
-                    "TEST_CASE": "Загрузка TestCase и его прямых зависимостей.",
+                    "TEST_CASE": "Загрузка TestCase и его зависимостей.",
                     "DESCRIPTION": "Загрузка TestDescription.",
                 }[phase],
                 phase=phase,
@@ -2755,7 +2795,7 @@ class WorkflowRunner:
                 WorkflowEventType.PHASE_COMPLETED,
                 {
                     "TEST_RUN": "TestRunReport загружен и сохранён.",
-                    "TEST_CASE": "TestCase и прямые зависимости загружены и сохранены.",
+                    "TEST_CASE": "TestCase и зависимости загружены и сохранены.",
                     "DESCRIPTION": "TestDescription загружен и сохранён.",
                 }[phase],
                 phase=phase,

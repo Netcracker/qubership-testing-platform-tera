@@ -15,6 +15,7 @@ from src.core.workflow import (
     StubTestInputResolver,
     WorkflowError,
     WorkflowRunner,
+    _locator_scheme,
 )
 from src.core.workflow_events import WorkflowEvent, WorkflowEventType
 
@@ -392,6 +393,155 @@ class WorkflowRunnerTests(unittest.TestCase):
         )
         self.assertTrue((analysis_directory / validate_step["resultRef"]).is_file())
         self.assertEqual(completed_event.result_summary, "Результат: NOT_PERFORMED")
+
+    def test_remote_repository_is_prepared_before_tests_and_removed_after_report(self) -> None:
+        class FailOnceAnalysisLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "ANALYZE_EXECUTION" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary analysis failure")
+                return super().send(*args, **kwargs)
+
+        class TrackingResolver(FakeResolver):
+            def __init__(self) -> None:
+                super().__init__()
+                self.lifecycle: list[str] = []
+                self.summary_scheme: str | None = None
+                self.clone_present_after_cleanup: list[bool] = []
+
+            def prepare_repository(self, analysis_directory: Path, summary: Mapping[str, Any]) -> None:
+                self.lifecycle.append("prepare")
+                self.summary_scheme = _locator_scheme(str(summary.get("_tera_summary_source", "")))
+                (analysis_directory / "clone").mkdir()
+
+            def resolve_test_run(self, test: Mapping[str, Any], summary: Mapping[str, Any]) -> InputFile:
+                self.lifecycle.append("test_run")
+                return super().resolve_test_run(test, summary)
+
+            def resolve_test_case(
+                self,
+                test_run: InputFile | None,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile:
+                self.lifecycle.append("test_case")
+                return super().resolve_test_case(test_run, test, summary)
+
+            def cleanup_repository(self, analysis_directory: Path) -> None:
+                self.lifecycle.append("cleanup")
+                clone_directory = analysis_directory / "clone"
+                self.clone_present_after_cleanup.append(clone_directory.exists())
+                if clone_directory.exists():
+                    clone_directory.rmdir()
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        resolver = TrackingResolver()
+        runner = self._runner(resolver, FailOnceAnalysisLLM())
+        original_ingest = runner.ingestor.ingest
+
+        def ingest_remote(source: str) -> dict[str, Any]:
+            prepared = original_ingest(source)
+            prepared["summarySource"] = "https://results.example.test/summary.json"
+            manifest_path = Path(prepared["analysisDirectory"]) / prepared["manifestRef"]
+            manifest = json.loads(manifest_path.read_bytes())
+            manifest["sources"][0]["sourceLocator"] = prepared["summarySource"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            return prepared
+
+        runner.ingestor.ingest = ingest_remote  # type: ignore[method-assign]
+
+        result = runner.start(str(self.summary))
+
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(resolver.lifecycle[0:3], ["prepare", "test_run", "test_case"])
+        self.assertEqual(resolver.lifecycle[-1], "cleanup")
+        self.assertEqual(resolver.clone_present_after_cleanup, [True])
+
+        resumed = runner.resume(result["analysisId"])
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+        self.assertEqual(resolver.lifecycle.count("prepare"), 1)
+        self.assertEqual(resolver.lifecycle.count("cleanup"), 2)
+        self.assertEqual(resolver.clone_present_after_cleanup, [True, False])
+
+    def test_remote_repository_is_preserved_until_waiting_input_is_resumed(self) -> None:
+        class WaitingResolver(FakeResolver):
+            def __init__(self) -> None:
+                super().__init__()
+                self.lifecycle: list[str] = []
+                self.missing = True
+
+            def prepare_repository(self, analysis_directory: Path, summary: Mapping[str, Any]) -> None:
+                del summary
+                self.lifecycle.append("prepare")
+                (analysis_directory / "clone").mkdir(exist_ok=True)
+
+            def resolve_test_run(
+                self,
+                test: Mapping[str, Any],
+                summary: Mapping[str, Any],
+            ) -> InputFile:
+                self.lifecycle.append("test_run")
+                if self.missing:
+                    self.missing = False
+                    return None
+                return super().resolve_test_run(test, summary)
+
+            def load_provided_input(
+                self,
+                locator: str,
+                phase: str,
+                test: Mapping[str, Any],
+            ) -> InputFile:
+                del locator, phase
+                self.lifecycle.append("provided_test_run")
+                key = str(test["test_name"])
+                return InputFile(f"reports/{key}.json", json.dumps({"name": key}).encode())
+
+            def cleanup_repository(self, analysis_directory: Path) -> None:
+                self.lifecycle.append("cleanup")
+                clone_directory = analysis_directory / "clone"
+                self.clone_existed_at_cleanup = clone_directory.exists()
+                if clone_directory.exists():
+                    clone_directory.rmdir()
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        resolver = WaitingResolver()
+        runner = self._runner(resolver, FakeLLM())
+        original_ingest = runner.ingestor.ingest
+
+        def ingest_remote(source: str) -> dict[str, Any]:
+            prepared = original_ingest(source)
+            prepared["summarySource"] = "https://results.example.test/summary.json"
+            manifest_path = Path(prepared["analysisDirectory"]) / prepared["manifestRef"]
+            manifest = json.loads(manifest_path.read_bytes())
+            manifest["sources"][0]["sourceLocator"] = prepared["summarySource"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            return prepared
+
+        runner.ingestor.ingest = ingest_remote  # type: ignore[method-assign]
+
+        result = runner.start(str(self.summary))
+
+        self.assertEqual(result["status"], "WAITING_FOR_DATA")
+        analysis_directory = Path(result["analysisDirectory"])
+        self.assertTrue((analysis_directory / "clone").is_dir())
+        self.assertEqual(resolver.lifecycle, ["prepare", "test_run"])
+
+        resumed = runner.resume(result["analysisId"], test_case_id="TC-A", test_run_source=str(self.summary))
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+        self.assertEqual(resolver.lifecycle.count("prepare"), 2)
+        self.assertIn("provided_test_run", resolver.lifecycle)
+        self.assertEqual(resolver.lifecycle[-1], "cleanup")
+        self.assertFalse((analysis_directory / "clone").exists())
+        self.assertTrue(resolver.clone_existed_at_cleanup)
 
     def test_reporter_failure_does_not_interrupt_analysis(self) -> None:
         class FailingReporter:

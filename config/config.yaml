@@ -20,7 +20,7 @@ log:
 git:
   url: ${GITLAB_URL}
   token: ${GITLAB_TOKEN}
-  project_id: ${GITLAB_PROJECT_ID}
+  project_path: ${GITLAB_PROJECT_PATH}
   branch: ${GITLAB_BRANCH}
 
 s3:
