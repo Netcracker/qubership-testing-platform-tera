@@ -8,6 +8,6 @@
     "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
     "testRunExecutionId": "exec-123",
     "failureSummary": "Expected HTTP 201 but the assertion does not verify the status code.",
-    "testDescription": "Verify that a valid RCA request returns HTTP 201 and the identifier is returned."
+    "testDescriptionPath": "TestGeneration/tests/TestDesign/TC_002_v001_CreateRca-test-description.md"
   }
 }

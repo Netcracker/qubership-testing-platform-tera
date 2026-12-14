@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from html import escape
 from pathlib import Path
@@ -12,6 +13,7 @@ from jinja2 import Environment, StrictUndefined
 
 _TEMPLATE_PATH = Path(__file__).with_name("templates") / "analysis_report.md.j2"
 _MISSING_VALUE = "—"
+_ENVIRONMENT_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 def render_analysis_report(analysis_result: Mapping[str, Any]) -> str:
@@ -158,6 +160,7 @@ def _cell(value: Any) -> str:
     if value is None or value == "":
         return _MISSING_VALUE
     rendered = escape(str(value), quote=False)
+    rendered = _ENVIRONMENT_PLACEHOLDER.sub(r"`\g<0>`", rendered)
     return rendered.replace("|", r"\|").replace("\r\n", "\n").replace("\n", "<br>")
 
 

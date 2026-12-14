@@ -28,7 +28,7 @@
             "testCasePath": { "type": "string", "minLength": 1 },
             "testRunExecutionId": { "type": "string", "minLength": 1 },
             "failureSummary": { "type": "string", "minLength": 1 },
-            "testDescription": { "type": ["string", "null"] }
+            "testDescriptionPath": { "type": ["string", "null"], "description": "Внешний locator TestDescription; null, если исходный файл отсутствует." }
           }
         }
       }
@@ -75,7 +75,7 @@
             "testCasePath": { "type": "string", "minLength": 1 },
             "testRunExecutionId": { "type": "string", "minLength": 1 },
             "failureSummary": { "type": "string", "minLength": 1 },
-            "testDescription": { "type": ["string", "null"] },
+            "testDescriptionPath": { "type": ["string", "null"], "description": "Внешний locator TestDescription; null, если исходный файл отсутствует." },
             "evidenceRefs": {
               "type": "array",
               "items": {

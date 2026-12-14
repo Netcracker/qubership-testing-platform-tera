@@ -8,12 +8,13 @@
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`analysis-result.schema.json`](analysis-result.schema.json)         | Контракт полного объекта `analysis_result.json`, генерируемого LLM на PUBLISH                                                                 |
 | [`analysis-context.schema.json`](analysis-context.schema.json)       | Схема содержимого `analysis-context.json`                                                                                                     |
-| [`step-result.schema.json`](step-result.schema.json)                 | Контракт `steps/step-XXX.json` и элемента `workflow.steps[]`, включая полный output `PUBLISH`                                                 |
+| [`step-result.schema.json`](step-result.schema.json)                 | Контракт `steps/step-XXX.json` и элемента `workflow.steps[]`, включая полный output `PUBLISH` и сохранённый граф импортов `TEST_CASE`       |
 | [`step-request.schema.json`](step-request.schema.json)               | Legacy: исторический файловый вход LLM-этапа `steps/step-XXX.request.json` (Python Core → Agent Layer)                                        |
 | [`step-response.schema.json`](step-response.schema.json)             | Legacy: исторический файловый результат LLM-этапа `steps/step-XXX.response.json` (Agent Layer → Python Core)                                  |
 | [`llm-stage-response.schema.json`](llm-stage-response.schema.json)   | Черновой typed envelope непосредственного ответа LLM клиенту Python Core для PI-001–PI-005                                                    |
 | `../agent-layer/contracts/publish.md` (No document currently)        | Черновой контракт PI-005: полный отчётный результат LLM на PUBLISH                                                                            |
 | [`input-manifest.schema.json`](input-manifest.schema.json)           | Контракт `inputs/manifest.json`, связывающий внешние источники и snapshots анализа                                                            |
+| [`validate-test-case-request.schema.json`](validate-test-case-request.schema.json) | Входной payload LLM этапа `VALIDATE_TEST_CASE`, включая snapshots файлов и граф импортов |
 | [`evidence-ref.schema.json`](evidence-ref.schema.json)               | Общая структура `evidenceRefs[]` с внутренним sourceRef и location                                                                            |
 | [`conformance-matrix.schema.json`](conformance-matrix.schema.json)   | Матрица соответствия (внутри `output.matrix` шага `VALIDATE_TEST_CASE`), включая `REQ-NNN`, `requirement.sourceRefs` и nullable `mandatory`   |
 | [`execution-analysis.schema.json`](execution-analysis.schema.json)   | Структура `output.analysis` шага `ANALYZE_EXECUTION`                                                                                          |
@@ -75,8 +76,11 @@
    `llm-stage-response.schema.json`, затем проверяет stage output применимой схемой и сохраняет результат. `WAITING_FOR_LLM` и handoff не используются
    как целевой lifecycle. Схема envelope и PI-контракты остаются `DRAFT`.
 8a. **PUBLISH.** Прямой ответ `PUBLISH` имеет `stepType = PUBLISH` и `output.analysisResult`, содержащий полный объект по
-   `analysis-result.schema.json`. Целевые `analysisId`, `analysisDate` (дата каталога `YYYY-MM-DD`) и `analysisStatus` передаются Python Core;
-   ответ должен повторить идентификаторы и статус контекста. Повтор PUBLISH использует сохранённые результаты и не запускает диагностику.
+    `analysis-result.schema.json`. Целевые `analysisId`, `analysisDate` (дата каталога `YYYY-MM-DD`) и `analysisStatus` передаются Python Core;
+    ответ должен повторить идентификаторы и статус контекста. Повтор PUBLISH использует сохранённые результаты и не запускает диагностику.
+8b. **Вход `VALIDATE_TEST_CASE`.** Запрос проверяется по `validate-test-case-request.schema.json`, отдельно от схемы ответа. `dependency_map` — список
+    смежности по внутренним snapshot refs; каждый узел соответствует переданному файлу TestCase или его зависимости, а `imports` перечисляет прямые
+    импорты. Граф сохраняется в output шага `TEST_CASE` и повторно используется при resume.
 9. **`tasks[].channel`** (analysis-state): `ISSUE` (подготовленная/передаваемая задача `REPAIR_TEST`) или `STORAGE` (запрос в активном хранилище); у
    `REPAIR_TEST` issue-поля становятся непустыми только после успешного `create_issue`, у `STORAGE` `requestRef` заполнен, `issueUrl = null`. Все три
    создаваемых типа задач (`REPAIR_TEST`, `TRIAGE_SOLUTION_ISSUE`, `GENERATE_DESCRIPTION`) хранятся в `analysis-context.json.tasks[]` с `category`,

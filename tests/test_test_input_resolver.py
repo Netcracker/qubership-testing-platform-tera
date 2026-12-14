@@ -782,8 +782,10 @@ import { Missing } from '../Business/Missing';
         }[path]
 
         dependencies = resolver._find_test_case_dependencies(test_case)
+        graph_dependencies, dependency_graph = resolver._find_test_case_dependencies_with_graph(test_case)
 
         paths = [resolver._repository_path_from_locator(item.source_locator) for item in dependencies]
+        self.assertEqual(graph_dependencies, dependencies)
         self.assertEqual(
             paths,
             [
@@ -791,6 +793,27 @@ import { Missing } from '../Business/Missing';
                 "TestGeneration/tests/Business/B.ts",
                 "TestGeneration/tests/Business/C.ts",
             ],
+        )
+        graph_by_path = {
+            resolver._repository_path_from_locator(node["sourceLocator"]): [
+                resolver._repository_path_from_locator(locator) for locator in node["imports"]
+            ]
+            for node in dependency_graph
+        }
+        self.assertEqual(
+            graph_by_path,
+            {
+                "TestGeneration/tests/TestScenario/CreateRca.spec.ts": [
+                    "TestGeneration/tests/Business/A.ts",
+                    "TestGeneration/tests/Business/B.ts",
+                ],
+                "TestGeneration/tests/Business/A.ts": [
+                    "TestGeneration/tests/Business/C.ts",
+                    "TestGeneration/tests/Business/B.ts",
+                ],
+                "TestGeneration/tests/Business/B.ts": ["TestGeneration/tests/Business/A.ts"],
+                "TestGeneration/tests/Business/C.ts": [],
+            },
         )
 
     def test_local_imports_can_resolve_outside_test_case_search_root(self) -> None:

@@ -166,3 +166,34 @@ def test_report_includes_test_missing_information_and_only_matching_tasks() -> N
     assert "task-1" not in second_test
     assert "analysis-wide" not in report
     assert "<yet>" not in report
+
+
+def test_report_formats_environment_placeholders_as_inline_code_in_missing_information() -> None:
+    placeholder = "${TOMS_HTTP_URL}"
+    result = {
+        "analysisId": "analysis-placeholder",
+        "analysisDate": "2026-12-15",
+        "analysisStatus": "COMPLETED",
+        "testResults": [
+            {
+                "testCaseId": "TC-1",
+                "analysisStatus": "COMPLETED",
+                "validation": {"status": "VALIDATED"},
+                "diagnosis": None,
+                "recommendations": [],
+                "missingInformation": [
+                    {
+                        "item": "Effective TOMS base URL",
+                        "reason": f"The run contains the unresolved {placeholder} placeholder.",
+                        "required": True,
+                    }
+                ],
+            }
+        ],
+    }
+
+    report = render_analysis_report(result)
+
+    assert f"unresolved `{placeholder}` placeholder" in report
+    assert "unresolved ${TOMS_HTTP_URL} placeholder" not in report
+    assert result["testResults"][0]["missingInformation"][0]["reason"].endswith(placeholder + " placeholder.")

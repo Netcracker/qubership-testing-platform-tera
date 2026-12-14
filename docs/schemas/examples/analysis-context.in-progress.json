@@ -580,7 +580,7 @@
           "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
           "testRunExecutionId": "exec-123",
           "failureSummary": "Mandatory TestDescription requirements do not match the TestCase.",
-          "testDescription": null
+          "testDescriptionPath": "TestGeneration/tests/TestDesign/TC_002_v001_CreateRca-test-description.md"
         }
       },
       "requestRef": null,

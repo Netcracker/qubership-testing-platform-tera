@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 from src.core.workflow import (
     InputFile,
     StubTestInputResolver,
     WorkflowError,
     WorkflowRunner,
+    _content_type_for_path,
     _locator_scheme,
 )
 from src.core.workflow_events import WorkflowEvent, WorkflowEventType
@@ -91,6 +94,17 @@ class FakeResolver:
         assert test_case is not None
         key = Path(test_case.source_locator).stem
         return [InputFile(f"helpers/{key}.py", f"# helper for {key}\n".encode())]
+
+    def resolve_test_case_dependencies_with_graph(
+        self,
+        test_case: InputFile | None,
+    ) -> tuple[list[InputFile], list[dict[str, Any]]]:
+        dependencies = self.resolve_test_case_dependencies(test_case)
+        assert test_case is not None
+        return dependencies, [
+            {"sourceLocator": test_case.source_locator, "imports": [item.source_locator for item in dependencies]},
+            *[{"sourceLocator": item.source_locator, "imports": []} for item in dependencies],
+        ]
 
     def resolve_test_description(
         self,
@@ -663,6 +677,39 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(stages.count("CLASSIFY_FAILURE"), 3)
         self.assertEqual(stages.count("PUBLISH"), 2)
 
+    def test_resume_reuses_saved_dependency_graph_when_validation_retries(self) -> None:
+        class FailFirstValidationLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "VALIDATE_TEST_CASE" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary validation failure")
+                return super().send(*args, **kwargs)
+
+        llm = FailFirstValidationLLM()
+        runner = self._runner(FakeResolver(), llm)
+        initial_result = runner.start(str(self.summary))
+        self.assertEqual(initial_result["status"], "PARTIAL")
+        analysis_directory = Path(initial_result["analysisDirectory"])
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
+        test_case_step = next(
+            step for step in state["tests"][0]["workflow"]["steps"] if step["stepType"] == "TEST_CASE"
+        )
+        saved_graph = test_case_step["output"]["dependency_map"]
+
+        resumed_result = runner.resume(initial_result["analysisId"], test_case_id="TC-A")
+
+        self.assertEqual(resumed_result["status"], "COMPLETED")
+        resumed_request = next(
+            context
+            for stage, context in llm.calls
+            if stage == "VALIDATE_TEST_CASE" and context["context"]["testCaseId"] == "TC-A"
+        )
+        self.assertEqual(resumed_request["dependency_map"], saved_graph)
+
     def test_resume_reuses_input_wait_checkpoint_with_available_resolver(self) -> None:
         analysis_root = self.root / "analysis"
         waiting_runner = WorkflowRunner(
@@ -835,9 +882,46 @@ class WorkflowRunnerTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            llm.calls[0][1]["inputs"]["testCaseDependencies"][0]["content"],
+            next(file for file in llm.calls[0][1]["files"] if file["role"] == "TEST_CASE_DEPENDENCY")["content"],
             "# helper for TC-A\n",
         )
+        self.assertEqual(
+            llm.calls[0][1]["dependency_map"][0]["imports"],
+            [file["source_ref"] for file in llm.calls[0][1]["files"] if file["role"] == "TEST_CASE_DEPENDENCY"],
+        )
+        self.assertEqual(
+            {node["source_ref"] for node in llm.calls[0][1]["dependency_map"]},
+            {
+                file["source_ref"]
+                for file in llm.calls[0][1]["files"]
+                if file["role"] in {"TEST_CASE", "TEST_CASE_DEPENDENCY"}
+            },
+        )
+        self.assertEqual(llm.calls[0][1]["prompt"], llm.prompts[0][1])
+        self.assertEqual(
+            {file["role"]: file["type"] for file in llm.calls[0][1]["files"]},
+            {
+                "TEST_CASE": "text/x-python",
+                "TEST_DESCRIPTION": "text/markdown",
+                "TEST_RUN_REPORT": "application/json",
+                "TEST_CASE_DEPENDENCY": "text/x-python",
+            },
+        )
+        request_schema = json.loads(
+            (Path(__file__).resolve().parents[1] / "docs/schemas/validate-test-case-request.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        input_manifest_schema = json.loads(
+            (Path(__file__).resolve().parents[1] / "docs/schemas/input-manifest.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        registry = Registry().with_resource("input-manifest.schema.json", Resource.from_contents(input_manifest_schema))
+        Draft202012Validator(request_schema, registry=registry).validate(llm.calls[0][1])
+
+    def test_validate_test_case_content_type_uses_text_plain_for_unknown_extension(self) -> None:
+        self.assertEqual(_content_type_for_path("tests/unknown.tera"), "text/plain")
 
     def test_state_result_and_phase_files_are_persisted(self) -> None:
         llm = FakeLLM()
@@ -1346,7 +1430,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[1][1])
         self.assertIn("один шаг TERA: PUBLISH", llm.prompts[2][1])
         self.assertNotIn("специальный этап TERA", llm.prompts[2][1])
-        self.assertEqual(llm.calls[0][1]["inputs"]["testCase"], "test source")
+        self.assertIn("test source", llm.calls[0][1]["inputs"]["testCase"])
         self.assertEqual(json.loads(llm.calls[0][1]["inputs"]["testRunReport"])["name"], "TC-A")
 
     def test_not_validated_and_solution_issue_create_context_and_report_tasks(self) -> None:
@@ -1428,6 +1512,13 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(repair["category"], "AUTO_TEST_ISSUE")
         self.assertEqual(repair["reason"], "The mandatory response assertion is missing.")
         self.assertEqual(repair["evidenceRefs"], [evidence])
+        for task in (repair, triage):
+            self.assertEqual(
+                task["request"]["context"]["testDescriptionPath"],
+                "descriptions/TC-A.md",
+            )
+            self.assertNotIn("testDescription", task["request"]["context"])
+            self.assertNotIn("Must pass.", json.dumps(task["request"]))
         self.assertEqual(triage["category"], "SOLUTION_ISSUE")
         self.assertEqual(triage["request"]["context"]["evidenceRefs"], [evidence])
         self.assertTrue((analysis_directory / triage["requestRef"]).is_file())

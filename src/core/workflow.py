@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import logging
+import mimetypes
 import re
 import threading
 import time
@@ -427,6 +428,12 @@ def _validate_schema(value: Any, schema_name: str, registry: Registry) -> None:
 
 def _as_text(content: bytes) -> str:
     return content.decode("utf-8", errors="replace")
+
+
+def _content_type_for_path(path: str) -> str:
+    """Return the MIME type inferred from a file extension, with a text fallback."""
+    content_type, _ = mimetypes.guess_type(path, strict=False)
+    return content_type or "text/plain"
 
 
 def _display_result(result: Mapping[str, Any]) -> str:
@@ -1102,6 +1109,10 @@ class WorkflowRunner:
             ]
             contents["testCase"] = _as_text(input_file.content)
             contents["testCaseDependencies"] = dependencies
+            contents["inputPaths"] = {
+                "testCase": input_file.source_locator,
+                "testCaseDependencies": {item["sourceRef"]: item["sourceLocator"] for item in dependencies},
+            }
             loaded_files["testCase"] = input_file
         else:
             ref = test_state["inputs"].get(input_name)
@@ -1109,6 +1120,7 @@ class WorkflowRunner:
                 raise WorkflowError(f"Committed {input_name} snapshot is unavailable.")
             input_file = loaded_files[ref]
             contents[input_name] = _as_text(input_file.content)
+            contents.setdefault("inputPaths", {})[input_name] = input_file.source_locator
             loaded_files[input_name] = input_file
         return {"resolved": loaded_files, "contents": contents, "refs": refs}
 
@@ -1278,11 +1290,12 @@ class WorkflowRunner:
             if action_type in {"REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE"}:
                 if not isinstance(test_case_path, str) or not test_case_path:
                     raise WorkflowError(f"Cannot create {action_type}: TestCase path is unavailable.")
+                test_description_path = test_state.get("testDescriptionPath")
                 request["context"].update(
                     {
                         "testCasePath": test_case_path,
                         "failureSummary": spec["failureSummary"],
-                        "testDescription": self._task_test_description(store, test_state),
+                        "testDescriptionPath": test_description_path or None,
                     }
                 )
                 if action_type == "TRIAGE_SOLUTION_ISSUE":
@@ -2521,7 +2534,10 @@ class WorkflowRunner:
                     phase=phase,
                 )
                 resolved_inputs.update(resolved_inputs_for_step["resolved"])
-                contents.update(resolved_inputs_for_step["contents"])
+                loaded_contents = resolved_inputs_for_step["contents"]
+                input_paths = contents.setdefault("inputPaths", {})
+                input_paths.update(loaded_contents.pop("inputPaths", {}))
+                contents.update(loaded_contents)
                 used_refs.extend(resolved_inputs_for_step["refs"])
                 previous_step = step
                 continue
@@ -2675,18 +2691,28 @@ class WorkflowRunner:
             input_record["hashes"][input_name] = digest
             test_state["inputs"][input_name] = ref
             contents[input_name] = _as_text(snapshot_content)
+            contents.setdefault("inputPaths", {})[input_name] = source_file.source_locator
             used_refs.append(ref)
             if phase == "TEST_CASE":
                 test_state["testCasePath"] = source_file.source_locator
+                graph_method = getattr(self.input_resolver, "resolve_test_case_dependencies_with_graph", None)
                 dependency_method = getattr(self.input_resolver, "resolve_test_case_dependencies", None)
-                if not callable(dependency_method):
-                    raise WorkflowError("Input resolver does not implement resolve_test_case_dependencies().")
                 try:
-                    dependencies = _call_logged_method(
-                        dependency_method,
-                        resolved_inputs[input_name],
-                        argument_names=("test_case",),
-                    )
+                    if callable(graph_method):
+                        dependencies, dependency_graph = _call_logged_method(
+                            graph_method,
+                            resolved_inputs[input_name],
+                            argument_names=("test_case",),
+                        )
+                    elif callable(dependency_method):
+                        dependencies = _call_logged_method(
+                            dependency_method,
+                            resolved_inputs[input_name],
+                            argument_names=("test_case",),
+                        )
+                        dependency_graph = None
+                    else:
+                        raise WorkflowError("Input resolver does not implement resolve_test_case_dependencies().")
                 except _CancellationRequested:
                     raise
                 except Exception as exc:  # resolver failures belong to this test only
@@ -2696,6 +2722,11 @@ class WorkflowRunner:
                     not isinstance(item, InputFile) for item in dependencies
                 ):
                     raise _TestCaseProcessingError("Input resolver returned invalid TestCase dependencies.")
+                if dependency_graph is not None and (
+                    not isinstance(dependency_graph, list)
+                    or any(not isinstance(node, Mapping) for node in dependency_graph)
+                ):
+                    raise _TestCaseProcessingError("Input resolver returned an invalid TestCase dependency graph.")
                 dependency_refs: list[str] = []
                 dependency_hashes: list[str] = []
                 dependency_contents: list[dict[str, str]] = []
@@ -2727,10 +2758,50 @@ class WorkflowRunner:
                             "content": _as_text(dependency.content),
                         }
                     )
+                locator_to_ref = {
+                    source_file.source_locator: ref,
+                    **{
+                        dependency.source_locator: dependency_ref
+                        for dependency, dependency_ref in zip(dependencies, dependency_refs, strict=True)
+                    },
+                }
+                if not dependency_graph:
+                    dependency_graph = [
+                        {
+                            "sourceLocator": source_file.source_locator,
+                            "imports": [dependency.source_locator for dependency in dependencies],
+                        }
+                    ]
+                    dependency_graph.extend(
+                        {"sourceLocator": dependency.source_locator, "imports": []} for dependency in dependencies
+                    )
+                resolved_dependency_map: list[dict[str, Any]] = []
+                for node in dependency_graph:
+                    source_locator = node.get("sourceLocator")
+                    imports = node.get("imports")
+                    if not isinstance(source_locator, str) or not isinstance(imports, list):
+                        raise _TestCaseProcessingError("Input resolver returned an invalid TestCase dependency graph.")
+                    source_ref = locator_to_ref.get(source_locator)
+                    import_refs = [locator_to_ref.get(locator) for locator in imports]
+                    if source_ref is None or any(reference is None for reference in import_refs):
+                        raise _TestCaseProcessingError("TestCase dependency graph references an unsaved file.")
+                    resolved_dependency_map.append(
+                        {
+                            "source_ref": source_ref,
+                            "imports": list(dict.fromkeys(str(reference) for reference in import_refs)),
+                        }
+                    )
                 input_record["testCaseDependencies"] = dependency_refs
                 input_record["hashes"]["testCaseDependencies"] = dependency_hashes
                 test_state["inputs"]["testCaseDependencies"] = dependency_refs
                 contents["testCaseDependencies"] = dependency_contents
+                contents["inputPaths"]["testCaseDependencies"] = {
+                    item["sourceRef"]: item["sourceLocator"] for item in dependency_contents
+                }
+                test_case_step_output = {
+                    "inputRefs": list(used_refs),
+                    "dependency_map": resolved_dependency_map,
+                }
             elif phase == "DESCRIPTION":
                 test_state["testDescriptionPath"] = source_file.source_locator
 
@@ -2738,7 +2809,9 @@ class WorkflowRunner:
             if previous_step is not None:
                 step["dependencies"] = [previous_step["stepId"]]
             step["inputRefs"] = list(dict.fromkeys([*step["inputRefs"], *used_refs]))
-            step["output"] = {"inputRefs": list(used_refs)}
+            step["output"] = (
+                test_case_step_output if phase == "TEST_CASE" else {"inputRefs": list(used_refs)}
+            )
             step["stepStatus"] = "COMPLETED"
             step["completedAt"] = _utc_now()
             step["resultRef"] = f"steps/{step['stepId']}.json"
@@ -3235,7 +3308,7 @@ class WorkflowRunner:
             "executionStatus": test["status"],
             "testCasePath": test_state["testCasePath"],
             "testDescriptionPath": test_state["testDescriptionPath"],
-            "inputs": dict(inputs),
+            "inputs": {key: value for key, value in inputs.items() if key != "inputPaths"},
             "inputRefs": dict(test_state["inputs"]),
             "runs": test_state["runs"],
         }
@@ -3243,6 +3316,10 @@ class WorkflowRunner:
             context["validation"] = test_state["validation"]
             context["validationResult"] = prior_outputs.get("VALIDATE_TEST_CASE")
             context["validationEvidence"] = prior_evidence.get("VALIDATE_TEST_CASE", [])
+        if stage == "VALIDATE_TEST_CASE":
+            test_case_step = next(step for step in test_state["workflow"]["steps"] if step["stepType"] == "TEST_CASE")
+            context["dependencyMap"] = test_case_step.get("output", {}).get("dependency_map", [])
+            context["inputPaths"] = dict(inputs.get("inputPaths", {}))
         if stage == "CLASSIFY_FAILURE":
             context["executionAnalysis"] = prior_outputs.get("ANALYZE_EXECUTION")
             context["priorEvidence"] = dict(prior_evidence)
@@ -3271,10 +3348,13 @@ class WorkflowRunner:
             prompt = prompt_path.read_text(encoding="utf-8")
         except OSError as exc:
             raise WorkflowError(f"Cannot read prompt for {stage}: {exc}") from exc
+        request_context: Mapping[str, Any] | str = context
+        if stage == "VALIDATE_TEST_CASE":
+            request_context = self._build_validate_test_case_request(prompt, context)
         try:
             response_text = self.llm_client.send(
                 prompt,
-                context,
+                request_context,
                 step_type=stage,
                 response_format=LLMClient.structured_output_format(stage),
             )
@@ -3289,6 +3369,153 @@ class WorkflowRunner:
         except (ValueError, OSError, json.JSONDecodeError) as exc:
             raise WorkflowError(f"Invalid {stage} response: {exc}") from exc
         return response
+
+    @staticmethod
+    def _build_validate_test_case_request(prompt: str, context: Mapping[str, Any]) -> dict[str, Any]:
+        """Build and validate the schema-backed VALIDATE_TEST_CASE input payload."""
+        inputs = context.get("inputs")
+        input_refs = context.get("inputRefs")
+        if not isinstance(inputs, Mapping) or not isinstance(input_refs, Mapping):
+            raise WorkflowError("VALIDATE_TEST_CASE context has invalid inputs or refs.")
+
+        files: list[dict[str, Any]] = []
+        input_roles = (("testCase", "TEST_CASE"), ("testDescription", "TEST_DESCRIPTION"))
+        known_refs: set[str] = set()
+        for input_name, role in input_roles:
+            content = inputs.get(input_name)
+            source_ref = input_refs.get(input_name)
+            if not isinstance(content, str) or not isinstance(source_ref, str):
+                raise WorkflowError(f"VALIDATE_TEST_CASE is missing '{input_name}' content or ref.")
+            file_path = str(
+                context.get("inputPaths", {}).get(
+                    input_name,
+                    context.get("testCasePath" if input_name == "testCase" else "testDescriptionPath", source_ref),
+                )
+            )
+            files.append(
+                {
+                    "path": file_path,
+                    "type": _content_type_for_path(file_path),
+                    "source_ref": source_ref,
+                    "role": role,
+                    "content": content,
+                }
+            )
+            known_refs.add(source_ref)
+
+        test_case_ref = input_refs.get("testCase")
+        dependency_refs = input_refs.get("testCaseDependencies", [])
+        if not isinstance(test_case_ref, str) or not isinstance(dependency_refs, list):
+            raise WorkflowError("VALIDATE_TEST_CASE has invalid TestCase refs.")
+
+        dependencies = inputs.get("testCaseDependencies", [])
+        if not isinstance(dependencies, list):
+            raise WorkflowError("VALIDATE_TEST_CASE dependencies must be an array.")
+        dependency_paths = context.get("inputPaths", {}).get("testCaseDependencies", {})
+        for dependency in dependencies:
+            if not isinstance(dependency, Mapping):
+                raise WorkflowError("VALIDATE_TEST_CASE dependency entry is invalid.")
+            source_ref = dependency.get("sourceRef")
+            locator = dependency.get("sourceLocator")
+            content = dependency.get("content")
+            if not all(isinstance(value, str) for value in (source_ref, locator, content)):
+                raise WorkflowError("VALIDATE_TEST_CASE dependency is missing its ref, path, or content.")
+            file_path = str(dependency_paths.get(source_ref, locator))
+            files.append(
+                {
+                    "path": file_path,
+                    "type": _content_type_for_path(file_path),
+                    "source_ref": source_ref,
+                    "role": "TEST_CASE_DEPENDENCY",
+                    "content": content,
+                }
+            )
+            known_refs.add(source_ref)
+
+        test_run_content = inputs.get("testRunReport")
+        test_run_ref = input_refs.get("testRunReport")
+        if test_run_content is not None or test_run_ref is not None:
+            if not isinstance(test_run_content, str) or not isinstance(test_run_ref, str):
+                raise WorkflowError("VALIDATE_TEST_CASE has incomplete TestRunReport content or ref.")
+            file_path = str(context.get("inputPaths", {}).get("testRunReport", test_run_ref))
+            files.append(
+                {
+                    "path": file_path,
+                    "type": _content_type_for_path(file_path),
+                    "source_ref": test_run_ref,
+                    "role": "TEST_RUN_REPORT",
+                    "content": test_run_content,
+                }
+            )
+            known_refs.add(test_run_ref)
+
+        file_refs = [file["source_ref"] for file in files]
+        if len(file_refs) != len(set(file_refs)):
+            raise WorkflowError("VALIDATE_TEST_CASE files contain duplicate refs.")
+        code_refs = {
+            file["source_ref"] for file in files if file["role"] in {"TEST_CASE", "TEST_CASE_DEPENDENCY"}
+        }
+        dependency_file_refs = {
+            file["source_ref"] for file in files if file["role"] == "TEST_CASE_DEPENDENCY"
+        }
+        if len(dependency_refs) != len(set(dependency_refs)) or set(dependency_refs) != dependency_file_refs:
+            raise WorkflowError("VALIDATE_TEST_CASE dependency refs do not match its dependency files.")
+
+        dependency_map = context.get("dependencyMap")
+        if not isinstance(dependency_map, list):
+            raise WorkflowError("VALIDATE_TEST_CASE dependency map must be an array.")
+        if not dependency_map:
+            dependency_refs = [item["source_ref"] for item in files if item["role"] == "TEST_CASE_DEPENDENCY"]
+            dependency_map = [
+                {"source_ref": test_case_ref, "imports": dependency_refs},
+                *[{"source_ref": source_ref, "imports": []} for source_ref in dependency_refs],
+            ]
+
+        request_context: dict[str, Any] = {
+            key: context[key]
+            for key in (
+                "analysisId",
+                "testRunExecutionId",
+                "testCaseId",
+                "test_name",
+                "executionStatus",
+                "testCasePath",
+                "testDescriptionPath",
+                "runs",
+            )
+        }
+        request_context["inputRefs"] = {
+            "testCase": test_case_ref,
+            "testDescription": input_refs.get("testDescription"),
+            "testRunReport": test_run_ref,
+            "testCaseDependencies": dependency_refs,
+        }
+        if "testRunReport" not in known_refs:
+            request_context["inputRefs"]["testRunReport"] = None
+        request: dict[str, Any] = {
+            "prompt": prompt,
+            "context": request_context,
+            "dependency_map": dependency_map,
+            "files": files,
+        }
+        _validate_schema(request, "validate-test-case-request.schema.json", _load_schema_registry())
+        for node in dependency_map:
+            if not isinstance(node, Mapping):
+                raise WorkflowError("VALIDATE_TEST_CASE dependency map node is invalid.")
+            source_ref = node.get("source_ref")
+            imports = node.get("imports")
+            if not isinstance(source_ref, str) or source_ref not in code_refs or not isinstance(imports, list):
+                raise WorkflowError("VALIDATE_TEST_CASE dependency map references an unknown file.")
+            if any(not isinstance(reference, str) or reference not in code_refs for reference in imports):
+                raise WorkflowError("VALIDATE_TEST_CASE dependency map imports an unknown file.")
+        dependency_node_refs = [node["source_ref"] for node in dependency_map]
+        if len(dependency_node_refs) != len(set(dependency_node_refs)):
+            raise WorkflowError("VALIDATE_TEST_CASE dependency map contains duplicate nodes.")
+        if set(dependency_node_refs) != {
+            file["source_ref"] for file in files if file["role"] in {"TEST_CASE", "TEST_CASE_DEPENDENCY"}
+        }:
+            raise WorkflowError("VALIDATE_TEST_CASE dependency map does not cover its code files.")
+        return request
 
     def _raise_if_cancel_requested(self) -> None:
         """Stop at a safe boundary without committing the active step."""
@@ -3665,17 +3892,6 @@ class WorkflowRunner:
                 or recommendation_test_case_id != task["testCaseId"]
             ):
                 raise WorkflowError(f"Recommendation for task {task_id} has inconsistent action or testCaseId.")
-
-    @staticmethod
-    def _task_test_description(store: LocalAnalysisStore, test_state: Mapping[str, Any]) -> str | None:
-        """Возвращает сохранённый текст TestDescription для структурированного task request."""
-        input_ref = test_state.get("inputs", {}).get("testDescription")
-        if not isinstance(input_ref, str):
-            return None
-        try:
-            return _as_text(store.read_bytes(input_ref))
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
-            raise WorkflowError("Cannot read the saved TestDescription for task creation.") from exc
 
     @staticmethod
     def _test_run_source_locator(store: LocalAnalysisStore, test_state: Mapping[str, Any]) -> str | None:

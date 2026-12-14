@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "validate-test-case-request.schema.json",
+  "title": "Входной запрос LLM VALIDATE_TEST_CASE",
+  "description": "JSON payload этапа VALIDATE_TEST_CASE: prompt, контекст запуска, снапшоты входных файлов и граф разрешённых импортов.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["prompt", "context", "dependency_map", "files"],
+  "properties": {
+    "prompt": { "type": "string", "minLength": 1 },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysisId",
+        "testRunExecutionId",
+        "testCaseId",
+        "test_name",
+        "executionStatus",
+        "testCasePath",
+        "testDescriptionPath",
+        "inputRefs",
+        "runs"
+      ],
+      "properties": {
+        "analysisId": { "type": "string", "minLength": 1 },
+        "testRunExecutionId": { "type": "string", "minLength": 1 },
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "test_name": { "type": "string", "minLength": 1 },
+        "executionStatus": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+        "testCasePath": { "type": "string", "minLength": 1 },
+        "testDescriptionPath": { "type": "string", "minLength": 1 },
+        "inputRefs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies"],
+          "properties": {
+            "testCase": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+            "testDescription": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+            "testRunReport": {
+              "anyOf": [
+                { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+                { "type": "null" }
+              ]
+            },
+            "testCaseDependencies": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }
+            }
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["runId", "status", "timestamp"],
+            "properties": {
+              "runId": { "type": "string", "minLength": 1 },
+              "status": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+              "timestamp": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    "dependency_map": { "$ref": "#/$defs/dependencyMap" },
+    "files": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "type", "source_ref", "role", "content"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "MIME-тип содержимого, определённый по расширению файла; для неизвестного расширения используется text/plain."
+          },
+          "source_ref": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+          "role": {
+            "type": "string",
+            "enum": ["TEST_CASE", "TEST_CASE_DEPENDENCY", "TEST_DESCRIPTION", "TEST_RUN_REPORT"]
+          },
+          "content": { "type": "string" }
+        }
+      },
+      "allOf": [
+        { "contains": { "properties": { "role": { "const": "TEST_CASE" } }, "required": ["role"] } },
+        { "contains": { "properties": { "role": { "const": "TEST_DESCRIPTION" } }, "required": ["role"] } },
+        {
+          "contains": { "properties": { "role": { "const": "TEST_RUN_REPORT" } }, "required": ["role"] },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "dependencyMap": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_ref", "imports"],
+        "properties": {
+          "source_ref": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+          "imports": {
+            "type": "array",
+            "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+            "uniqueItems": true
+          }
+        }
+      }
+    }
+  }
+}

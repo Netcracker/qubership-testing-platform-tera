@@ -94,7 +94,13 @@
     "output": {
       "type": "object",
       "description": "Структурированный результат шага. Для завершённых LLM-этапов структура output определяется схемой соответствующего stepType; для DESCRIPTION.2 output сохраняет полную draft task GENERATE_DESCRIPTION, включая request, и переиспользуется при resume. Для PUBLISH output.analysisResult содержит полный объект analysis_result.json, сформированный на PUBLISH; Core валидирует его и публикует без самостоятельного изменения содержимого.",
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "dependency_map": {
+          "$ref": "validate-test-case-request.schema.json#/$defs/dependencyMap",
+          "description": "Граф импортов файлов TestCase, зафиксированный в шаге TEST_CASE и используемый при resume."
+        }
+      }
     },
     "evidenceRefs": {
       "type": "array",

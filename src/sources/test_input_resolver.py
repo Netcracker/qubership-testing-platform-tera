@@ -361,11 +361,19 @@ class AllureGitLabTestInputResolver:
 
     def resolve_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
         """Resolve direct TestCase imports for the TestCase preparation step."""
+        dependencies, _ = self.resolve_test_case_dependencies_with_graph(test_case)
+        return dependencies
+
+    def resolve_test_case_dependencies_with_graph(
+        self,
+        test_case: InputFile | None,
+    ) -> tuple[list[InputFile], list[dict[str, Any]]]:
+        """Resolve reachable imports and their direct edges from the TestCase."""
         if test_case is None:
-            return []
+            return [], []
         if _locator_scheme(test_case.source_locator) in {None, "file"}:
-            return self._find_local_test_case_dependencies(test_case)
-        return self._find_test_case_dependencies(test_case)
+            return self._find_local_test_case_dependencies_with_graph(test_case)
+        return self._find_test_case_dependencies_with_graph(test_case)
 
     def resolve_test_description(
         self,
@@ -516,8 +524,15 @@ class AllureGitLabTestInputResolver:
         return _as_input_file(str(path.resolve()), self._read_local_file(path))
 
     def _find_local_test_case_dependencies(self, test_case: InputFile | None) -> list[InputFile]:
+        dependencies, _ = self._find_local_test_case_dependencies_with_graph(test_case)
+        return dependencies
+
+    def _find_local_test_case_dependencies_with_graph(
+        self,
+        test_case: InputFile | None,
+    ) -> tuple[list[InputFile], list[dict[str, Any]]]:
         if test_case is None:
-            return []
+            return [], []
         resolved: list[InputFile] = []
         root_path = Path(test_case.source_locator).expanduser()
         if not root_path.is_absolute():
@@ -525,6 +540,7 @@ class AllureGitLabTestInputResolver:
         root_path = root_path.resolve()
         seen_paths = {root_path}
         pending: list[tuple[Path, bytes]] = [(root_path, test_case.content)]
+        graph: dict[Path, list[Path]] = {root_path: []}
         pending_index = 0
         while pending_index < len(pending):
             importer_path, importer_content = pending[pending_index]
@@ -536,13 +552,21 @@ class AllureGitLabTestInputResolver:
                 if candidate is None or not candidate.is_file() or candidate.is_symlink():
                     continue
                 resolved_path = candidate.resolve()
+                graph.setdefault(importer_path, []).append(resolved_path)
+                graph.setdefault(resolved_path, [])
                 if resolved_path in seen_paths:
                     continue
                 seen_paths.add(resolved_path)
                 content = self._read_local_file(resolved_path)
                 resolved.append(_as_input_file(str(resolved_path), content))
                 pending.append((resolved_path, content))
-        return resolved
+        return resolved, [
+            {
+                "sourceLocator": str(source_path),
+                "imports": list(dict.fromkeys(str(path) for path in imported_paths)),
+            }
+            for source_path, imported_paths in graph.items()
+        ]
 
     def _find_local_test_description(
         self,
@@ -1020,14 +1044,22 @@ class AllureGitLabTestInputResolver:
         return _as_input_file(self._repository_web_locator(repository_path), content)
 
     def _find_test_case_dependencies(self, test_case: InputFile) -> list[InputFile]:
+        dependencies, _ = self._find_test_case_dependencies_with_graph(test_case)
+        return dependencies
+
+    def _find_test_case_dependencies_with_graph(
+        self,
+        test_case: InputFile,
+    ) -> tuple[list[InputFile], list[dict[str, Any]]]:
         repository_path = self._repository_path_from_locator(test_case.source_locator)
         if repository_path is None:
-            return []
+            return [], []
 
         resolved: list[InputFile] = []
         root_path = posixpath.normpath(repository_path)
         seen_paths = {root_path}
         pending: list[tuple[str, bytes]] = [(root_path, test_case.content)]
+        graph: dict[str, list[str]] = {root_path: []}
         pending_index = 0
         while pending_index < len(pending):
             importer_path, importer_content = pending[pending_index]
@@ -1049,17 +1081,26 @@ class AllureGitLabTestInputResolver:
                     continue
                 found_path = posixpath.normpath(found_path)
                 if found_path in seen_paths:
+                    graph.setdefault(importer_path, []).append(found_path)
                     continue
-                seen_paths.add(found_path)
                 try:
                     content = self._download_repository_file(found_path)
                 except _GitLabPathNotFound:
                     # The file may have disappeared between tree listing and download.
                     continue
+                seen_paths.add(found_path)
+                graph.setdefault(importer_path, []).append(found_path)
+                graph.setdefault(found_path, [])
                 locator = self._repository_web_locator(found_path)
                 resolved.append(_as_input_file(locator, content))
                 pending.append((found_path, content))
-        return resolved
+        return resolved, [
+            {
+                "sourceLocator": self._repository_web_locator(source_path),
+                "imports": [self._repository_web_locator(path) for path in dict.fromkeys(imported_paths)],
+            }
+            for source_path, imported_paths in graph.items()
+        ]
 
     @classmethod
     def _extract_imports(cls, content: bytes) -> list[str]:

@@ -550,10 +550,12 @@ class LLMClient:
                 separators=(",", ":"),
             )
         )
-        request: dict[str, Any] = {
-            "model": self.model,
-            "input": f"{prompt}\n\n## Входные данные\n{context_text}",
-        }
+        input_text = (
+            context_text
+            if step_type == "VALIDATE_TEST_CASE" and isinstance(context, Mapping) and "prompt" in context
+            else f"{prompt}\n\n## Входные данные\n{context_text}"
+        )
+        request: dict[str, Any] = {"model": self.model, "input": input_text}
         selected_format = response_format or self.structured_output_format(step_type)
         request["text"] = {"format": selected_format}
 

@@ -65,6 +65,7 @@ def test_send_logs_exact_prompt_full_answer_and_file_references_without_contents
     assert result == output_text.rstrip()
     assert client.responses.request is not None
     assert client.responses.request["text"]["format"]["type"] == "json_schema"
+    assert prompt in client.responses.request["input"]
     assert file_content in client.responses.request["input"]
     assert prompt in caplog.text
     assert output_text in caplog.text
