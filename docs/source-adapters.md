@@ -30,9 +30,7 @@ manifest. Для продолжения существующего анализ�
 ```python
 from src.core.source_ingestion import SummarySourceIngestor
 
-prepared = SummarySourceIngestor().ingest(
-    r"C:\Users\user\Desktop\Result\run"
-)
+prepared = SummarySourceIngestor().ingest(r"C:\Users\user\Desktop\Result\run")
 ```
 
 По умолчанию каталог нового анализа находится в

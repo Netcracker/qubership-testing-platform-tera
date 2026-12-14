@@ -466,9 +466,7 @@ async def resume(
 ) -> dict[str, Any]:
     """Resume in the background and return after its checkpoint is persisted."""
     supplied_sources = [
-        source
-        for source in (test_run_source, test_case_source, test_description_source)
-        if source is not None
+        source for source in (test_run_source, test_case_source, test_description_source) if source is not None
     ]
     if supplied_sources and test_case_id is None:
         return _status_error(

@@ -716,9 +716,7 @@ import { Missing } from '../Business/Missing';
             ],
         }.get(path, [])
         resolver._download_repository_file = lambda path: {
-            "TestGeneration/tests/Business/A.ts": (
-                b"import { C } from './C';\nimport { B } from './B';\n"
-            ),
+            "TestGeneration/tests/Business/A.ts": (b"import { C } from './C';\nimport { B } from './B';\n"),
             "TestGeneration/tests/Business/B.ts": b"import { A } from './A';\n",
             "TestGeneration/tests/Business/C.ts": b"export const C = true;\n",
         }[path]
@@ -792,9 +790,7 @@ import { Missing } from '../Business/Missing';
         second_path.write_text("import { First } from './First';\n", encoding="utf-8")
         third_path.write_text("export const Third = true;\n", encoding="utf-8")
 
-        dependencies = resolver._find_local_test_case_dependencies(
-            InputFile(str(case_path), case_path.read_bytes())
-        )
+        dependencies = resolver._find_local_test_case_dependencies(InputFile(str(case_path), case_path.read_bytes()))
 
         self.assertEqual(
             [Path(item.source_locator).name for item in dependencies],
