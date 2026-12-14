@@ -172,7 +172,7 @@
     },
     "tasks": {
       "type": "array",
-      "description": "Подготовленные и переданные задачи интеграций. Для REPAIR_TEST запись создаётся до подтверждения пользователя и сохраняет request/approval/исход create_issue; GitLab Issue создаётся только после явного решения. Для TRIAGE_SOLUTION_ISSUE запись отражает передачу через активное хранилище. GENERATE_DESCRIPTION остаётся report task и не включается сюда.",
+      "description": "Сформированные задачи анализа, отражённые также в опубликованном результате и итоговом отчёте. Для REPAIR_TEST сохраняются request/approval/исход create_issue; TRIAGE_SOLUTION_ISSUE и GENERATE_DESCRIPTION сохраняют request в активном хранилище и requestRef. Каждая задача содержит category, reason и evidenceRefs.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -182,8 +182,14 @@
           "testCaseId": { "type": "string", "minLength": 1 },
           "actionType": {
             "type": "string",
-            "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE"]
+            "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "GENERATE_DESCRIPTION", "COLLECT_EVIDENCE", "HUMAN_TRIAGE"]
           },
+          "category": {
+            "type": ["string", "null"],
+            "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", null]
+          },
+          "reason": { "type": "string", "minLength": 1 },
+          "evidenceRefs": { "$ref": "analysis-result.schema.json#/$defs/evidenceRefs" },
           "channel": {
             "type": "string",
             "enum": ["ISSUE", "STORAGE"],
@@ -204,7 +210,7 @@
           "approvalStatus": { "type": ["string", "null"], "enum": ["PENDING", "APPROVED", "REJECTED", null] },
           "issueCreationStatus": { "type": ["string", "null"], "enum": ["NOT_REQUESTED", "CREATING", "CREATED", "FAILED", null] },
           "issueCreationError": { "type": ["string", "null"] },
-          "request": { "$ref": "request.schema.json#/$defs/autotestFix" },
+          "request": { "$ref": "request.schema.json" },
           "createdAt": { "type": "string", "format": "date-time" }
         },
         "allOf": [
@@ -274,6 +280,44 @@
                   "then": { "properties": { "approvalStatus": { "const": "APPROVED" }, "issueCreationError": { "type": "null" } } }
                 }
               ]
+            }
+          },
+          {
+            "description": "REPAIR_TEST формируется при validation.status = NOT_VALIDATED и классифицируется как AUTO_TEST_ISSUE.",
+            "if": { "properties": { "actionType": { "const": "REPAIR_TEST" } }, "required": ["actionType"] },
+            "then": {
+              "required": ["category", "reason", "evidenceRefs"],
+              "properties": { "category": { "const": "AUTO_TEST_ISSUE" }, "request": { "$ref": "request.schema.json#/$defs/autotestFix" } }
+            }
+          },
+          {
+            "description": "TRIAGE_SOLUTION_ISSUE формируется только при failureCategory = SOLUTION_ISSUE (не при MULTIPLE_ISSUES) и сохраняет запрос в активном хранилище.",
+            "if": { "properties": { "actionType": { "const": "TRIAGE_SOLUTION_ISSUE" } }, "required": ["actionType"] },
+            "then": {
+              "required": ["requestRef", "taskType", "category", "reason", "evidenceRefs", "request"],
+              "properties": {
+                "channel": { "const": "STORAGE" },
+                "category": { "const": "SOLUTION_ISSUE" },
+                "taskType": { "const": "TRIAGE_SOLUTION_ISSUE" },
+                "requestRef": { "type": "string" },
+                "request": { "$ref": "request.schema.json#/$defs/triageSolutionIssue" }
+              }
+            }
+          },
+          {
+            "description": "GENERATE_DESCRIPTION создаётся только при разрешённом продолжении без найденного TestDescription; запрос сохраняется в активном хранилище.",
+            "if": { "properties": { "actionType": { "const": "GENERATE_DESCRIPTION" } }, "required": ["actionType"] },
+            "then": {
+              "required": ["requestRef", "taskType", "targetAgent", "approvalStatus", "category", "reason", "evidenceRefs", "request"],
+              "properties": {
+                "channel": { "const": "STORAGE" },
+                "category": { "type": "null" },
+                "taskType": { "const": "TEST_DESCRIPTION_GENERATION" },
+                "targetAgent": { "const": "TestDesignGenerationAgent" },
+                "approvalStatus": { "const": "PENDING" },
+                "requestRef": { "type": "string" },
+                "request": { "$ref": "request.schema.json#/$defs/testDescriptionGeneration" }
+              }
             }
           }
         ]

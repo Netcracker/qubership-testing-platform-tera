@@ -239,6 +239,7 @@ class FakeLLM:
             }
         elif stage == "PUBLISH":
             results = []
+            tasks = context["currentState"]["tasks"]
             for item in context["committedResults"]:
                 if item.get("analysisStatus") in {"IN_PROGRESS", "FAILED", "PENDING"}:
                     result_item = dict(item)
@@ -259,13 +260,28 @@ class FakeLLM:
                         "runs": item["runs"],
                     }
                 results.append(result_item)
+            test_results_by_id = {item["testCaseId"]: item for item in results}
+            for task in tasks:
+                test_result = test_results_by_id[task["testCaseId"]]
+                test_result["recommendations"].append(
+                    {
+                        "priority": "HIGH",
+                        "action": task["reason"],
+                        "reason": task["reason"],
+                        "evidenceRefs": task["evidenceRefs"],
+                        "actionType": task["actionType"],
+                        "expectedOutcome": "The task is completed using its prepared request.",
+                        "taskRef": task["taskId"],
+                        "ref": None,
+                    }
+                )
             result = {
                 "schemaVersion": "1.0",
                 "analysisId": context["analysisId"],
                 "analysisDate": context["analysisDate"],
                 "testRunExecutionId": context["testRunExecutionId"],
                 "analysisStatus": context.get("targetAnalysisStatus", "COMPLETED"),
-                "tasks": [],
+                "tasks": [dict(task) for task in tasks],
                 "nextAction": None,
                 "missingInformation": [],
                 "testResults": results,
@@ -1163,6 +1179,18 @@ class WorkflowRunnerTests(unittest.TestCase):
             test_result["diagnosis"]["alternativeHypotheses"][0]["summary"],
             "A service-side issue remains a possibility.",
         )
+        description_tasks = [task for task in state["tasks"] if task["actionType"] == "GENERATE_DESCRIPTION"]
+        self.assertEqual(len(description_tasks), 1)
+        description_task = description_tasks[0]
+        self.assertEqual(description_task["taskType"], "TEST_DESCRIPTION_GENERATION")
+        self.assertEqual(description_task["category"], None)
+        self.assertEqual(description_task["evidenceRefs"], [])
+        self.assertTrue((analysis_directory / description_task["requestRef"]).is_file())
+        self.assertEqual(published["tasks"], state["tasks"])
+        self.assertIn(
+            description_task["taskId"],
+            (analysis_directory / "analysis_report.md").read_text(encoding="utf-8"),
+        )
         self.assertEqual(llm.calls[0][1]["validationResult"], {"matrix": []})
         self.assertIn("специальный этап TERA `ANALYZE_EXECUTION`", llm.prompts[0][1])
         self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[1][1])
@@ -1170,6 +1198,131 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertNotIn("специальный этап TERA", llm.prompts[2][1])
         self.assertEqual(llm.calls[0][1]["inputs"]["testCase"], "test source")
         self.assertEqual(json.loads(llm.calls[0][1]["inputs"]["testRunReport"])["name"], "TC-A")
+
+    def test_not_validated_and_solution_issue_create_context_and_report_tasks(self) -> None:
+        evidence = _evidence("inputs/tests/TC-A/testRunReport/run.json", "evidence-task-001")
+
+        class TaskLLM(FakeLLM):
+            def send(
+                self,
+                prompt: str,
+                context: Mapping[str, Any] | str,
+                *,
+                step_type: str | None = None,
+                response_format: dict[str, Any] | None = None,
+            ) -> str:
+                response = json.loads(
+                    super().send(
+                        prompt,
+                        context,
+                        step_type=step_type,
+                        response_format=response_format,
+                    )
+                )
+                if step_type == "VALIDATE_TEST_CASE":
+                    response["output"]["matrix"] = [
+                        {
+                            "requirementId": "REQ-001",
+                            "criterion": "ASSERTIONS",
+                            "mandatory": True,
+                            "severity": "MAJOR",
+                            "requirement": {
+                                "source": "TestDescription",
+                                "description": "The response status is asserted.",
+                                "sourceRefs": [
+                                    {
+                                        "file": "inputs/tests/TC-A/testDescription/TC-A.md",
+                                        "startLine": 1,
+                                        "endLine": 1,
+                                    }
+                                ],
+                            },
+                            "testCaseImplementation": {"description": "The test does not assert the status."},
+                            "testCaseRefs": [{"file": "inputs/tests/TC-A/testCase/TC-A.py"}],
+                            "expectedBehavior": "HTTP 200",
+                            "actualBehavior": {"status": "AVAILABLE", "description": "No status assertion."},
+                            "matchStatus": "MISMATCH",
+                            "evidenceRefs": [evidence],
+                            "reasoning": "The mandatory response assertion is missing.",
+                            "missingInformation": [],
+                        }
+                    ]
+                elif step_type == "CLASSIFY_FAILURE":
+                    response["output"]["diagnosis"] = {
+                        "failureCategory": "SOLUTION_ISSUE",
+                        "rootCause": {
+                            "summary": "The service returned an unexpected server error.",
+                            "confidence": 0.9,
+                            "status": "SUPPORTED",
+                        },
+                        "confirmedCauses": [],
+                        "evidenceRefs": [evidence],
+                        "alternativeHypotheses": [],
+                    }
+                return json.dumps(response)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        result = self._runner(FakeResolver(), TaskLLM()).start(str(self.summary))
+
+        analysis_directory = Path(result["analysisDirectory"])
+        state = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))
+        published = json.loads((analysis_directory / "analysis_result.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            {task["actionType"] for task in state["tasks"]},
+            {"REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE"},
+        )
+        self.assertEqual(published["tasks"], state["tasks"])
+        repair = next(task for task in state["tasks"] if task["actionType"] == "REPAIR_TEST")
+        triage = next(task for task in state["tasks"] if task["actionType"] == "TRIAGE_SOLUTION_ISSUE")
+        self.assertEqual(repair["category"], "AUTO_TEST_ISSUE")
+        self.assertEqual(repair["reason"], "The mandatory response assertion is missing.")
+        self.assertEqual(repair["evidenceRefs"], [evidence])
+        self.assertEqual(triage["category"], "SOLUTION_ISSUE")
+        self.assertEqual(triage["request"]["context"]["evidenceRefs"], [evidence])
+        self.assertTrue((analysis_directory / triage["requestRef"]).is_file())
+        self.assertEqual(
+            json.loads((analysis_directory / triage["requestRef"]).read_text(encoding="utf-8")),
+            triage["request"],
+        )
+        report = (analysis_directory / "analysis_report.md").read_text(encoding="utf-8")
+        self.assertIn(repair["taskId"], report)
+        self.assertIn(triage["taskId"], report)
+
+    def test_multiple_issues_do_not_create_solution_triage_task(self) -> None:
+        evidence_a = _evidence("inputs/tests/TC-A/testRunReport/run.json", "evidence-multiple-001")
+        evidence_b = _evidence("inputs/tests/TC-A/testCase/TC-A.py", "evidence-multiple-002")
+
+        class MultipleIssueLLM(FakeLLM):
+            def send(self, prompt: str, context: Mapping[str, Any] | str, **kwargs: Any) -> str:
+                response = json.loads(super().send(prompt, context, **kwargs))
+                if kwargs.get("step_type") == "CLASSIFY_FAILURE":
+                    response["output"]["diagnosis"] = {
+                        "failureCategory": "MULTIPLE_ISSUES",
+                        "rootCause": None,
+                        "confirmedCauses": [
+                            {
+                                "category": "AUTO_TEST_ISSUE",
+                                "summary": "A test issue.",
+                                "evidenceRefs": [evidence_a],
+                            },
+                            {
+                                "category": "SOLUTION_ISSUE",
+                                "summary": "A solution issue.",
+                                "evidenceRefs": [evidence_b],
+                            },
+                        ],
+                        "evidenceRefs": [evidence_a, evidence_b],
+                        "alternativeHypotheses": [],
+                    }
+                return json.dumps(response)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        result = self._runner(FakeResolver(), MultipleIssueLLM()).start(str(self.summary))
+        state = json.loads((Path(result["analysisDirectory"]) / "analysis-context.json").read_text(encoding="utf-8"))
+
+        self.assertFalse(any(task["actionType"] == "TRIAGE_SOLUTION_ISSUE" for task in state["tasks"]))
 
     def test_resume_reuses_skipped_description_and_validation_steps(self) -> None:
         class FailFirstAnalysisLLM(FakeLLM):
@@ -1202,6 +1355,8 @@ class WorkflowRunnerTests(unittest.TestCase):
             calls_before_resume + ["ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"],
         )
         resumed_state = json.loads(state_path.read_text(encoding="utf-8"))
+        description_tasks = [task for task in resumed_state["tasks"] if task["actionType"] == "GENERATE_DESCRIPTION"]
+        self.assertEqual(len(description_tasks), 1)
         self.assertEqual(
             [step["stepStatus"] for step in resumed_state["tests"][0]["workflow"]["steps"][:5]],
             ["COMPLETED", "COMPLETED", "SKIPPED", "SKIPPED", "COMPLETED"],

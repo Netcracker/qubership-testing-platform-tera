@@ -90,6 +90,17 @@ def test_report_includes_test_missing_information_and_only_matching_tasks() -> N
                 "taskId": "task-1",
                 "testCaseId": "TC-1",
                 "actionType": "REPAIR_TEST",
+                "category": "AUTO_TEST_ISSUE",
+                "reason": "Missing required assertion",
+                "evidenceRefs": [
+                    {
+                        "evidenceId": "EV-1",
+                        "sourceRef": "inputs/tests/TC-1/run.json",
+                        "location": "json-pointer:/steps/0",
+                    }
+                ],
+                "channel": "ISSUE",
+                "requestRef": None,
                 "taskType": "AUTOTEST_FIX",
                 "approvalStatus": "PENDING",
                 "issueCreationStatus": "NOT_REQUESTED",
@@ -147,6 +158,9 @@ def test_report_includes_test_missing_information_and_only_matching_tasks() -> N
     assert "Fix &lt;assertion&gt; \\| safely" in first_test
     assert 'context: {"failureSummary":"Expected value mismatch","testCaseId":"TC-1"}' in first_test
     assert "Approval status:</strong> PENDING" in first_test
+    assert "Category:</strong> AUTO_TEST_ISSUE" in first_test
+    assert "Reason:</strong> Missing required assertion" in first_test
+    assert "EV-1" in first_test
     assert "task-2" not in first_test
     assert "task-2" in second_test
     assert "task-1" not in second_test

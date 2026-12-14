@@ -9,6 +9,13 @@
       "taskId": "b13d",
       "testCaseId": "TC_002_v001_CreateRca",
       "actionType": "REPAIR_TEST",
+      "category": "AUTO_TEST_ISSUE",
+      "reason": "The test does not verify the documented response status.",
+      "evidenceRefs": [
+        { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" }
+      ],
+      "channel": "ISSUE",
+      "requestRef": null,
       "targetAgent": "TestGenerationAgent",
       "taskType": "AUTOTEST_FIX",
       "approvalStatus": "PENDING",
@@ -36,6 +43,11 @@
       "taskId": "description-task-001",
       "testCaseId": "TC_003_v001_CreateCustomer",
       "actionType": "GENERATE_DESCRIPTION",
+      "category": null,
+      "reason": "No TestDescription was found; a generation task was prepared.",
+      "evidenceRefs": [],
+      "channel": "STORAGE",
+      "requestRef": "tasks/description-task-001.request.json",
       "targetAgent": "TestDesignGenerationAgent",
       "taskType": "TEST_DESCRIPTION_GENERATION",
       "approvalStatus": "PENDING",
@@ -46,7 +58,9 @@
         "timestamp": "2026-11-05T09:12:00Z",
         "context": {
           "testCaseId": "TC_003_v001_CreateCustomer",
-          "testRunExecutionId": "exec-123"
+          "testRunExecutionId": "exec-123",
+          "testRunReportUrl": null,
+          "testSourceUrl": null
         }
       },
       "issueUrl": null,
@@ -66,8 +80,8 @@
       "testCaseId": "TC_002_v001_CreateRca",
       "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
       "analysisStatus": "COMPLETED",
-      "validation": {
-        "status": "VALIDATED",
+        "validation": {
+        "status": "NOT_VALIDATED",
         "coverage": 0.8
       },
       "diagnosis": {

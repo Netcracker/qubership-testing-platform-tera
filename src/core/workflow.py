@@ -1156,6 +1156,191 @@ class WorkflowRunner:
             ),
         }
 
+    def _ensure_test_tasks(
+        self,
+        *,
+        store: LocalAnalysisStore,
+        state: dict[str, Any],
+        test_state: Mapping[str, Any],
+        execution_id: str,
+    ) -> None:
+        """Создаёт и сохраняет предусмотренные правилами задачи для завершённого теста."""
+        steps = test_state["workflow"]["steps"]
+        step_by_type = {step["stepType"]: step for step in steps}
+        validation = test_state["validation"]
+        diagnosis_output = step_by_type["CLASSIFY_FAILURE"].get("output", {}).get("diagnosis", {})
+        if not isinstance(diagnosis_output, Mapping):
+            diagnosis_output = {}
+        analysis_id = str(state["identity"]["analysisId"])
+        test_case_id = str(test_state["testCaseId"])
+        task_specs: list[dict[str, Any]] = []
+
+        if validation.get("status") == "NOT_VALIDATED":
+            matrix = step_by_type["VALIDATE_TEST_CASE"].get("output", {}).get("matrix", [])
+            mismatches = [
+                row
+                for row in matrix
+                if row.get("mandatory") is True and row.get("matchStatus") in {"MISMATCH", "PARTIAL_MATCH"}
+            ]
+            mismatch_reason = "; ".join(
+                str(row.get("reasoning", "")).strip()
+                for row in mismatches
+                if row.get("reasoning")
+            )
+            reason = str(
+                mismatch_reason
+                or "Mandatory TestDescription requirements do not match the TestCase."
+            )
+            evidence = self._unique_evidence(
+                [
+                    reference
+                    for row in mismatches
+                    for reference in row.get("evidenceRefs", [])
+                ]
+                + list(step_by_type["VALIDATE_TEST_CASE"].get("evidenceRefs", []))
+            )
+            task_specs.append(
+                {
+                    "actionType": "REPAIR_TEST",
+                    "category": "AUTO_TEST_ISSUE",
+                    "channel": "ISSUE",
+                    "taskType": "AUTOTEST_FIX",
+                    "targetAgent": "TestGenerationAgent",
+                    "reason": reason,
+                    "evidenceRefs": evidence,
+                    "description": (
+                        "Investigate and repair the TestCase because it does not conform to its TestDescription."
+                    ),
+                    "failureSummary": reason,
+                }
+            )
+
+        description_step = step_by_type["DESCRIPTION"]
+        if self.continue_if_test_description_not_found and description_step.get("stepStatus") == "SKIPPED":
+            task_specs.append(
+                {
+                    "actionType": "GENERATE_DESCRIPTION",
+                    "category": None,
+                    "channel": "STORAGE",
+                    "taskType": "TEST_DESCRIPTION_GENERATION",
+                    "targetAgent": "TestDesignGenerationAgent",
+                    "approvalStatus": "PENDING",
+                    "reason": (
+                        "No TestDescription was found; the workflow setting permits analysis to continue "
+                        "and a generation task is prepared."
+                    ),
+                    "evidenceRefs": [],
+                    "description": "Generate a TestDescription for the existing TestCase.",
+                    "testCasePath": test_state.get("testCasePath"),
+                    "testRunReportUrl": self._test_run_source_locator(store, test_state),
+                }
+            )
+
+        if diagnosis_output.get("failureCategory") == "SOLUTION_ISSUE":
+            root_cause = diagnosis_output.get("rootCause")
+            reason = (
+                str(root_cause.get("summary"))
+                if isinstance(root_cause, Mapping) and root_cause.get("summary")
+                else "The failure was classified as a confirmed SOLUTION_ISSUE."
+            )
+            task_specs.append(
+                {
+                    "actionType": "TRIAGE_SOLUTION_ISSUE",
+                    "category": "SOLUTION_ISSUE",
+                    "channel": "STORAGE",
+                    "taskType": "TRIAGE_SOLUTION_ISSUE",
+                    "reason": reason,
+                    "evidenceRefs": list(diagnosis_output.get("evidenceRefs", [])),
+                    "description": "Triage the confirmed solution issue identified by the test analysis.",
+                    "failureSummary": reason,
+                }
+            )
+
+        existing_keys = {(task.get("testCaseId"), task.get("actionType")) for task in state["tasks"]}
+        new_tasks: list[dict[str, Any]] = []
+        test_case_path = test_state.get("testCasePath")
+        for spec in task_specs:
+            action_type = str(spec["actionType"])
+            if (test_case_id, action_type) in existing_keys:
+                continue
+            task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tera:{analysis_id}:{test_case_id}:{action_type}"))
+            created_at = _utc_now()
+            request: dict[str, Any] = {
+                "taskId": task_id,
+                "taskType": spec["taskType"],
+                "description": spec["description"],
+                "timestamp": created_at,
+                "context": {
+                    "testCaseId": test_case_id,
+                    "testRunExecutionId": execution_id,
+                },
+            }
+            if action_type in {"REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE"}:
+                if not isinstance(test_case_path, str) or not test_case_path:
+                    raise WorkflowError(f"Cannot create {action_type}: TestCase path is unavailable.")
+                request["context"].update(
+                    {
+                        "testCasePath": test_case_path,
+                        "failureSummary": spec["failureSummary"],
+                        "testDescription": self._task_test_description(store, test_state),
+                    }
+                )
+                if action_type == "TRIAGE_SOLUTION_ISSUE":
+                    request["context"]["evidenceRefs"] = spec["evidenceRefs"]
+            if action_type == "GENERATE_DESCRIPTION":
+                request["context"].update(
+                    {
+                        "testRunReportUrl": spec["testRunReportUrl"],
+                        "testSourceUrl": self._external_url(spec["testCasePath"]),
+                    }
+                )
+
+            request_ref: str | None = None
+            if spec["channel"] == "STORAGE":
+                request_ref = f"tasks/{task_id}.request.json"
+            _validate_schema(request, "request.schema.json", self._registry)
+            if request_ref is not None:
+                store.write_json(request_ref, request)
+
+            task = {
+                "taskId": task_id,
+                "testCaseId": test_case_id,
+                "actionType": action_type,
+                "channel": spec["channel"],
+                "category": spec["category"],
+                "reason": spec["reason"],
+                "evidenceRefs": spec["evidenceRefs"],
+                "request": request,
+                "requestRef": request_ref,
+                "createdAt": created_at,
+            }
+            for field in (
+                "taskType",
+                "targetAgent",
+                "approvalStatus",
+            ):
+                if field in spec:
+                    task[field] = spec[field]
+            if action_type == "REPAIR_TEST":
+                task.update(
+                    {
+                        "approvalStatus": "PENDING",
+                        "issueCreationStatus": "NOT_REQUESTED",
+                        "issueCreationError": None,
+                        "issueUrl": None,
+                        "issueId": None,
+                        "issueTitle": None,
+                    }
+                )
+            state["tasks"].append(task)
+            new_tasks.append(task)
+            existing_keys.add((test_case_id, action_type))
+
+        if new_tasks:
+            with self.cancellation_lock:
+                self._raise_if_cancel_requested()
+                self._write_state(store, state)
+
     def _completed_resume_result(
         self,
         analysis_directory: Path,
@@ -1336,6 +1521,12 @@ class WorkflowRunner:
                 all_test_steps_committed = all(step["stepCommitted"] for step in test_state["workflow"]["steps"])
                 if all_test_steps_committed:
                     test["committedResult"] = self._committed_test_result(test_state)
+                    self._ensure_test_tasks(
+                        store=store,
+                        state=state,
+                        test_state=test_state,
+                        execution_id=execution_id,
+                    )
                     test_state["analysisStatus"] = "COMPLETED"
                     test_state["workflow"]["planStatus"] = "COMPLETED"
                     test_state["workflow"]["updatedAt"] = _utc_now()
@@ -1450,6 +1641,12 @@ class WorkflowRunner:
                 with self.cancellation_lock:
                     self._raise_if_cancel_requested()
                     test["committedResult"] = committed
+                    self._ensure_test_tasks(
+                        store=store,
+                        state=state,
+                        test_state=test_state,
+                        execution_id=execution_id,
+                    )
                     test_state["analysisStatus"] = "COMPLETED"
                     test_state["workflow"]["planStatus"] = "COMPLETED"
                     test_state["workflow"]["updatedAt"] = _utc_now()
@@ -3345,6 +3542,7 @@ class WorkflowRunner:
         _validate_schema(result, "analysis-result.schema.json", self._registry)
         if result.get("analysisStatus") != target_status:
             raise WorkflowError(f"PUBLISH did not return the requested {target_status} status.")
+        self._validate_published_tasks(result, state["tasks"])
         expected_ids = [test["testCaseId"] for test in tests]
         result_ids = [item["testCaseId"] for item in result["testResults"]]
         if result_ids != expected_ids:
@@ -3391,6 +3589,74 @@ class WorkflowRunner:
                 seen.add(key)
                 result.append(item)
         return result
+
+    @staticmethod
+    def _validate_published_tasks(result: Mapping[str, Any], state_tasks: list[dict[str, Any]]) -> None:
+        """Проверяет, что PUBLISH сохраняет задачи Core и связывает рекомендации с ними."""
+        published_tasks = result.get("tasks", [])
+        state_by_id = {task["taskId"]: task for task in state_tasks}
+        published_by_id = {task["taskId"]: task for task in published_tasks}
+        if set(published_by_id) != set(state_by_id):
+            raise WorkflowError("PUBLISH tasks must preserve all and only tasks saved in analysis-context.")
+
+        for task_id, expected in state_by_id.items():
+            actual = published_by_id[task_id]
+            for field, value in expected.items():
+                if field in {"issueCreationStatus", "issueCreationError", "issueUrl", "issueId", "issueTitle"}:
+                    continue
+                if actual.get(field) != value:
+                    raise WorkflowError(f"PUBLISH changed task {task_id} field {field}.")
+
+        recommendations_by_ref: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for test_result in result.get("testResults", []):
+            for recommendation in test_result.get("recommendations", []):
+                task_ref = recommendation.get("taskRef")
+                if isinstance(task_ref, str):
+                    recommendations_by_ref.setdefault(task_ref, []).append((test_result["testCaseId"], recommendation))
+        if set(recommendations_by_ref) != set(state_by_id):
+            raise WorkflowError("PUBLISH task-backed recommendations must reference all and only saved tasks.")
+        for task_id, task in state_by_id.items():
+            recommendations = recommendations_by_ref.get(task_id, [])
+            if len(recommendations) != 1:
+                raise WorkflowError(f"Task {task_id} must have exactly one task-backed recommendation.")
+            recommendation_test_case_id, recommendation = recommendations[0]
+            if (
+                recommendation.get("actionType") != task["actionType"]
+                or recommendation_test_case_id != task["testCaseId"]
+            ):
+                raise WorkflowError(f"Recommendation for task {task_id} has inconsistent action or testCaseId.")
+
+    @staticmethod
+    def _task_test_description(store: LocalAnalysisStore, test_state: Mapping[str, Any]) -> str | None:
+        """Возвращает сохранённый текст TestDescription для структурированного task request."""
+        input_ref = test_state.get("inputs", {}).get("testDescription")
+        if not isinstance(input_ref, str):
+            return None
+        try:
+            return _as_text(store.read_bytes(input_ref))
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            raise WorkflowError("Cannot read the saved TestDescription for task creation.") from exc
+
+    @staticmethod
+    def _test_run_source_locator(store: LocalAnalysisStore, test_state: Mapping[str, Any]) -> str | None:
+        """Получает внешний locator TestRunReport из сохранённого manifest."""
+        input_ref = test_state.get("inputs", {}).get("testRunReport")
+        if not isinstance(input_ref, str):
+            return None
+        try:
+            manifest = json.loads(store.read_bytes("inputs/manifest.json"))
+        except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise WorkflowError("Cannot read the input manifest for task creation.") from exc
+        for source in manifest.get("sources", []):
+            if source.get("snapshotRef") == input_ref:
+                locator = source.get("sourceLocator")
+                return locator if isinstance(locator, str) and locator.startswith(("http://", "https://")) else None
+        return None
+
+    @staticmethod
+    def _external_url(locator: Any) -> str | None:
+        """Оставляет только внешние HTTP(S) URL для URI-полей task request."""
+        return locator if isinstance(locator, str) and locator.startswith(("http://", "https://")) else None
 
     @staticmethod
     def _merge_missing(*arrays: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -101,7 +101,10 @@ analysis/{YYYY-MM-DD}/{analysisId}/
    «Причина» перечисляются `confirmedCauses`, а колонка «Тест» содержит
    `testCaseId`. В секции каждого теста также выводятся его
    `missingInformation` и задачи из `tasks` с совпадающим `testCaseId`, включая
-   содержимое `request`. Успешный отчёт сохраняется как
+   категорию, причину, подтверждающие `evidenceRefs`, ссылку `requestRef` и содержимое `request`. Core формирует задачи в `analysis-context.json`:
+   `REPAIR_TEST` при `NOT_VALIDATED`, `TRIAGE_SOLUTION_ISSUE` только при `SOLUTION_ISSUE` (не при `MULTIPLE_ISSUES`) и
+   `GENERATE_DESCRIPTION` при включённом продолжении и штатном отсутствии TestDescription. Задачи передаются в PUBLISH из сохранённого контекста и
+   отражаются в `analysis_result.json` и отчёте. Успешный отчёт сохраняется как
    `analysis_report.md`, шаг коммитится (`steps/step-report.json`), а в
    `analysis-context.json` добавляется артефакт `FINAL_REPORT`.
 

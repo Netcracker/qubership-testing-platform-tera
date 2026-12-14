@@ -55,7 +55,7 @@
     },
     "tasks": {
       "type": "array",
-      "description": "Операционные задачи и подготовленные запросы в итоговом report, формируемые LLM по сохранённому состоянию. Для каждой задачи обязательна ровно одна task-backed рекомендация в testResults[].recommendations[] со ссылкой taskRef. REPAIR_TEST публикуется как подготовленная задача со статусом approvalStatus = PENDING; после пользовательского решения LLM формирует и Core повторно публикует новый полный объект report. До подтверждения GitLab Issue не создаётся. REJECTED сочетается с NOT_REQUESTED при отказе до первой попытки и с FAILED, если пользователь отказывается от повтора после ошибки/неопределённого результата.",
+      "description": "Операционные задачи и подготовленные запросы, сформированные Python Core и включённые LLM в итоговый report из сохранённого состояния. Каждая задача содержит категорию (если применима), причину и evidenceRefs; для каждой задачи обязательна ровно одна task-backed рекомендация в testResults[].recommendations[] со ссылкой taskRef. Все задачи должны соответствовать записям analysis-context.tasks. REPAIR_TEST публикуется как подготовленная задача со статусом approvalStatus = PENDING; до подтверждения GitLab Issue не создаётся.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -66,6 +66,19 @@
           "actionType": {
             "type": "string",
             "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "COLLECT_EVIDENCE", "HUMAN_TRIAGE", "GENERATE_DESCRIPTION"]
+          },
+          "category": {
+            "type": ["string", "null"],
+            "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", null]
+          },
+          "reason": { "type": "string", "minLength": 1 },
+          "evidenceRefs": { "$ref": "#/$defs/evidenceRefs" },
+          "channel": { "type": "string", "enum": ["ISSUE", "STORAGE"] },
+          "requestRef": {
+            "oneOf": [
+              { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+              { "type": "null" }
+            ]
           },
           "targetAgent": { "type": "string", "minLength": 1 },
           "taskType": { "type": "string", "minLength": 1 },
@@ -97,11 +110,45 @@
               "required": ["actionType"]
             },
             "then": {
-              "required": ["targetAgent", "taskType", "approvalStatus", "request"],
+              "required": ["targetAgent", "taskType", "approvalStatus", "request", "channel", "requestRef", "category", "reason", "evidenceRefs"],
               "properties": {
                 "targetAgent": { "const": "TestDesignGenerationAgent" },
+                "channel": { "const": "STORAGE" },
+                "requestRef": { "type": "string" },
                 "taskType": { "const": "TEST_DESCRIPTION_GENERATION" },
                 "request": { "$ref": "request.schema.json#/$defs/testDescriptionGeneration" }
+              }
+            }
+          },
+          {
+            "description": "TRIAGE_SOLUTION_ISSUE содержит запрос TRIAGE и отражает только диагноз SOLUTION_ISSUE.",
+            "if": {
+              "properties": { "actionType": { "const": "TRIAGE_SOLUTION_ISSUE" } },
+              "required": ["actionType"]
+            },
+            "then": {
+              "required": ["taskType", "request", "channel", "requestRef", "category", "reason", "evidenceRefs"],
+              "properties": {
+                "category": { "const": "SOLUTION_ISSUE" },
+                "channel": { "const": "STORAGE" },
+                "taskType": { "const": "TRIAGE_SOLUTION_ISSUE" },
+                "requestRef": { "type": "string" },
+                "request": { "$ref": "request.schema.json#/$defs/triageSolutionIssue" }
+              }
+            }
+          },
+          {
+            "description": "REPAIR_TEST, создаваемый при NOT_VALIDATED, относится к AUTO_TEST_ISSUE.",
+            "if": {
+              "properties": { "actionType": { "const": "REPAIR_TEST" } },
+              "required": ["actionType"]
+            },
+            "then": {
+              "required": ["category", "reason", "evidenceRefs"],
+              "properties": {
+                "category": { "const": "AUTO_TEST_ISSUE" },
+                "channel": { "const": "ISSUE" },
+                "requestRef": { "type": "null" }
               }
             }
           },

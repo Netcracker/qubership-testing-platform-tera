@@ -110,7 +110,12 @@ def _report_tasks(tasks: list[Mapping[str, Any]]) -> str:
             f"<strong>Action:</strong> {_cell(task.get('actionType'))}",
         ]
         for field, label in (
+            ("category", "Category"),
+            ("reason", "Reason"),
+            ("evidenceRefs", "Evidence"),
             ("taskType", "Task type"),
+            ("channel", "Channel"),
+            ("requestRef", "Request ref"),
             ("targetAgent", "Target agent"),
             ("createdAt", "Created at"),
             ("approvalStatus", "Approval status"),
@@ -121,7 +126,10 @@ def _report_tasks(tasks: list[Mapping[str, Any]]) -> str:
             ("issueUrl", "Issue URL"),
         ):
             if task.get(field) is not None:
-                fields.append(f"<strong>{label}:</strong> {_cell(task[field])}")
+                value = task[field]
+                if isinstance(value, (Mapping, list)):
+                    value = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                fields.append(f"<strong>{label}:</strong> {_cell(value)}")
 
         request = task.get("request")
         if isinstance(request, Mapping):

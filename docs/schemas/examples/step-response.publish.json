@@ -13,6 +13,13 @@
           "taskId": "repair-task-001",
           "testCaseId": "TC_002_v001_CreateRca",
           "actionType": "REPAIR_TEST",
+          "category": "AUTO_TEST_ISSUE",
+          "reason": "The test does not verify the documented response status.",
+          "evidenceRefs": [
+            { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000001", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11" }
+          ],
+          "channel": "ISSUE",
+          "requestRef": null,
           "targetAgent": "TestGenerationAgent",
           "taskType": "AUTOTEST_FIX",
           "approvalStatus": "PENDING",
@@ -47,7 +54,7 @@
           "testCaseId": "TC_002_v001_CreateRca",
           "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
           "analysisStatus": "COMPLETED",
-          "validation": { "status": "VALIDATED", "coverage": 0.8 },
+          "validation": { "status": "NOT_VALIDATED", "coverage": 0.8 },
           "diagnosis": {
             "failureCategory": "AUTO_TEST_ISSUE",
             "rootCause": {
