@@ -19,11 +19,11 @@ from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import yaml
+from jinja2 import TemplateError
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
-from jinja2 import TemplateError
-from src.agents.report_renderer import render_analysis_report
 from src.agents.llm_client import LLMClient
+from src.agents.report_renderer import render_analysis_report
 from src.config.config import Config
 from src.core.source_ingestion import SummaryIngestionError, SummarySourceIngestor
 from src.core.workflow_events import (
@@ -32,6 +32,7 @@ from src.core.workflow_events import (
     WorkflowEventReporter,
     WorkflowEventType,
 )
+from src.sources.adapters import _locator_scheme
 from src.sources.test_input_resolver import (
     AllureGitLabTestInputResolver,
     TestInputResolutionError,
@@ -604,6 +605,11 @@ class WorkflowRunner:
         if len(state["tests"]) != len(tests):
             raise WorkflowError("Saved test state does not match the summary queue.")
 
+        report_retry_for_case = (
+            test_case_id is not None
+            and state.get("resume", {}).get("reportTestCaseId") == test_case_id
+            and not state["orchestration"]["steps"][3].get("stepCommitted")
+        )
         if test_case_id is not None:
             selected_state = next(
                 (item for item in state["tests"] if item["testCaseId"] == test_case_id),
@@ -611,11 +617,14 @@ class WorkflowRunner:
             )
             if selected_state is None:
                 raise WorkflowError(f"Test case '{test_case_id}' is not in the saved analysis queue.")
-            if all(step.get("stepCommitted") for step in selected_state["workflow"]["steps"]):
+            if (
+                all(step.get("stepCommitted") for step in selected_state["workflow"]["steps"])
+                and not report_retry_for_case
+            ):
                 raise WorkflowError(f"Test case '{test_case_id}' has no uncommitted step to resume.")
             if test_description_source is not None:
                 description_locator = test_description_source.strip()
-                scheme = urlsplit(description_locator).scheme.casefold()
+                scheme = _locator_scheme(description_locator) or ""
                 if scheme not in {"", "file", "http", "https"}:
                     raise WorkflowError("TestDescription source must be a local path or HTTPS GitLab URL.")
                 if scheme == "http":
@@ -648,27 +657,20 @@ class WorkflowRunner:
         else:
             selected_state = None
 
-        next_step = (
-            next(step for step in selected_state["workflow"]["steps"] if not step.get("stepCommitted"))
-            if selected_state is not None
-            else self._next_uncommitted_step(state)
-        )
-        report_retry_for_case = (
-            test_case_id is not None
-            and state.get("resume", {}).get("reportTestCaseId") == test_case_id
-            and not state["orchestration"]["steps"][3].get("stepCommitted")
-        )
         if report_retry_for_case:
             next_step = state["orchestration"]["steps"][3]
+        else:
+            next_step = (
+                next(step for step in selected_state["workflow"]["steps"] if not step.get("stepCommitted"))
+                if selected_state is not None
+                else self._next_uncommitted_step(state)
+            )
         if next_step is None:
             self._validate_reusable_steps(store, state)
             return self._completed_resume_result(analysis_directory, state, store)
 
         self._validate_reusable_steps(store, state)
-        if (
-            state["orchestration"]["steps"][2]["stepCommitted"]
-            and next_step.get("testCaseId") is not None
-        ):
+        if state["orchestration"]["steps"][2]["stepCommitted"] and next_step.get("testCaseId") is not None:
             self._invalidate_publication(state)
         if test_case_id is not None and not report_retry_for_case:
             state["resume"].pop("reportTestCaseId", None)
@@ -2829,8 +2831,7 @@ class WorkflowRunner:
                 prior_evidence=evidence_by_stage,
             )
             use_test_case_based_prompt = (
-                self.continue_if_test_description_not_found
-                and description_step.get("stepStatus") == "SKIPPED"
+                self.continue_if_test_description_not_found and description_step.get("stepStatus") == "SKIPPED"
             )
             self._emit_event(
                 WorkflowEventType.LLM_REQUEST_STARTED,
@@ -3154,8 +3155,7 @@ class WorkflowRunner:
             raise WorkflowError("Published analysis result has a different analysisDate.")
         if test_case_id is not None:
             report_tests = [
-                item for item in published_result.get("testResults", [])
-                if item.get("testCaseId") == test_case_id
+                item for item in published_result.get("testResults", []) if item.get("testCaseId") == test_case_id
             ]
             if not report_tests:
                 raise WorkflowError("Published result does not contain the resumed test case.")

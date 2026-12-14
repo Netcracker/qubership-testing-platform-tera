@@ -355,7 +355,10 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(event_types[0], WorkflowEventType.ANALYSIS_STARTED)
         self.assertIn(WorkflowEventType.LLM_REQUEST_STARTED, event_types)
         self.assertFalse(
-            any(event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED for event in events)
+            any(
+                event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED
+                for event in events
+            )
         )
         self.assertEqual(event_types[-1], WorkflowEventType.ANALYSIS_COMPLETED)
         analysis_directory = Path(result["analysisDirectory"])
@@ -708,10 +711,10 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertTrue(report_path.is_file())
         report_content = report_path.read_text(encoding="utf-8")
         self.assertIn(
-            f"# Отчёт TERA — {saved_result['analysisId']} — {saved_result['analysisDate']}",
+            f"# TERA Analysis Report — {saved_result['analysisId']} — {saved_result['analysisDate']}",
             report_content,
         )
-        self.assertIn("| Тест | Статус анализа | Статус валидации | Категория сбоя |", report_content)
+        self.assertIn("| Test case | Analysis status | Validation status | Failure category |", report_content)
         self.assertEqual(
             [step["stepType"] for step in state["orchestration"]["steps"]],
             ["PREPARE_SUMMARY", "PROCESS_TESTS", "PUBLISH", "REPORT"],
@@ -748,7 +751,12 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(report_step["stepStatus"], "FAILED")
         self.assertEqual(report_step["error"]["code"], "REPORT_GENERATION_FAILED")
         self.assertFalse((analysis_directory / "analysis_report.md").exists())
-        self.assertFalse(any(event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED for event in events))
+        self.assertFalse(
+            any(
+                event.phase == "REPORT" and event.event_type is WorkflowEventType.LLM_REQUEST_STARTED
+                for event in events
+            )
+        )
         self.assertEqual(len(llm.text_calls), 0)
         self.assertEqual(
             len(
@@ -901,9 +909,12 @@ class WorkflowRunnerTests(unittest.TestCase):
         resume_report = report_path.read_text(encoding="utf-8")
         self.assertIn("TC-A", resume_report)
         self.assertNotIn("TC-B", resume_report)
+        context_artifacts = json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))[
+            "artifacts"
+        ]
         report_artifacts = [
             artifact
-            for artifact in json.loads((analysis_directory / "analysis-context.json").read_text(encoding="utf-8"))["artifacts"]
+            for artifact in context_artifacts
             if artifact["artifactType"] == "FINAL_REPORT" and artifact["ref"].startswith("analysis_report_resume_")
         ]
         self.assertEqual(len(report_artifacts), 1)

@@ -59,7 +59,8 @@
 ## Общие правила схем
 
 1. **Стандарт:** JSON Schema **Draft 2020-12**.
-2. **Версия контрактов:** `schemaVersion = "1.0"` (поле в каждом документе, где оно предусмотрено D1/D2). Схема `analysis-result` требует `analysisDate`, соответствующую дате каталога анализа.
+2. **Версия контрактов:** `schemaVersion = "1.0"` (поле в каждом документе, где оно предусмотрено D1/D2). Схема `analysis-result` требует
+   `analysisDate`, соответствующую дате каталога анализа.
 3. **`additionalProperties: false`** — по умолчанию; исключения:
    - `step-result.output` (состав зависит от `stepType`; завершённые LLM-output ограничены условными типизированными схемами);
    - `step-result.error.details` / `analysis-state.error.details` — свободные данные ошибки;
@@ -157,7 +158,8 @@
 `analysis-result.schema.json` и `failure-diagnosis.schema.json` задают `confirmedCauses[]` для отдельных подтверждённых причин. Для `MULTIPLE_ISSUES`
 список содержит минимум две записи, `rootCause` равен `null`, а общий `evidenceRefs` должен включать ссылки каждой причины. Проверка включения refs
 между массивами выполняется семантической проверкой перед публикацией. Для остальных категорий `confirmedCauses` пуст; одиночная причина остаётся в
-`rootCause`. `alternativeHypotheses` остаётся только для неподтверждённых версий. `schemaVersion` сохраняется равным `1.0`. Обязательное поле `analysisDate` в `analysis-result` содержит UTC-дату каталога анализа в формате `YYYY-MM-DD`.
+`rootCause`. `alternativeHypotheses` остаётся только для неподтверждённых версий. `schemaVersion` сохраняется равным `1.0`. Обязательное поле
+`analysisDate` в `analysis-result` содержит UTC-дату каталога анализа в формате `YYYY-MM-DD`.
 
 Подробный проектный контракт и проверки для `MULTIPLE_ISSUES` приведены в
 `../design/multiple-issues-contract.md` (No document currently) и D1 §5.1/§9.1.2.

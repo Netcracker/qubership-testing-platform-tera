@@ -28,13 +28,16 @@ def render_analysis_report(analysis_result: Mapping[str, Any]) -> str:
     test_results = analysis_result.get("testResults", [])
     tasks = analysis_result.get("tasks", [])
     rows = [_report_row(item, tasks) for item in test_results]
-    return template.render(
-        analysis_id=_cell(analysis_result.get("analysisId")),
-        analysis_date=_cell(analysis_result.get("analysisDate")),
-        analysis_status=_cell(analysis_result.get("analysisStatus")),
-        test_count=len(test_results),
-        test_results=rows,
-    ).rstrip() + "\n"
+    return (
+        template.render(
+            analysis_id=_cell(analysis_result.get("analysisId")),
+            analysis_date=_cell(analysis_result.get("analysisDate")),
+            analysis_status=_cell(analysis_result.get("analysisStatus")),
+            test_count=len(test_results),
+            test_results=rows,
+        ).rstrip()
+        + "\n"
+    )
 
 
 def _report_row(
@@ -51,15 +54,12 @@ def _report_row(
     else:
         confirmed_causes = diagnosis.get("confirmedCauses", [])
         cause = _list_cell(
-            [
-                f"{_cell(item.get('category', ''))} — {_cell(item.get('summary', ''))}"
-                for item in confirmed_causes
-            ]
+            [f"{_cell(item.get('category', ''))} — {_cell(item.get('summary', ''))}" for item in confirmed_causes]
         )
 
     status = _cell(test_result.get("analysisStatus"))
     if test_result.get("analysisStatus") != "COMPLETED":
-        status = f"{status} (анализ теста не завершён)"
+        status = f"{status} (test analysis not completed)"
 
     validation = test_result.get("validation")
     validation_status = validation.get("status") if isinstance(validation, Mapping) else None
@@ -83,10 +83,7 @@ def _report_row(
         "failure_category": _cell(diagnosis.get("failureCategory")),
         "cause": cause,
         "alternative_hypotheses": _list_cell(
-            [
-                f"{_cell(item.get('category', ''))} — {_cell(item.get('summary', ''))}"
-                for item in alternatives
-            ]
+            [f"{_cell(item.get('category', ''))} — {_cell(item.get('summary', ''))}" for item in alternatives]
         ),
         "recommendations": _numbered_list_cell(recommendation_items),
         "missing_information": _report_missing_information(missing_information),

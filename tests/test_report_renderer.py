@@ -17,9 +17,7 @@ def test_report_uses_analysis_identifiers_and_formats_test_fields() -> None:
                     "failureCategory": "AUTO_TEST_ISSUE",
                     "rootCause": {"summary": "Expected | actual <script>mismatch</script>."},
                     "confirmedCauses": [],
-                    "alternativeHypotheses": [
-                        {"category": "SOLUTION_ISSUE", "summary": "A backend | issue."}
-                    ],
+                    "alternativeHypotheses": [{"category": "SOLUTION_ISSUE", "summary": "A backend | issue."}],
                 },
                 "recommendations": [
                     {
@@ -34,12 +32,10 @@ def test_report_uses_analysis_identifiers_and_formats_test_fields() -> None:
 
     report = render_analysis_report(result)
 
-    assert "# Отчёт TERA — analysis-123 — 2026-12-13" in report
-    assert "**Количество тестов:** 1" in report
-    assert (
-        "| TC-1 | COMPLETED | VALIDATED | AUTO_TEST_ISSUE | "
-        "Expected \\| actual &lt;script&gt;mismatch&lt;/script&gt;. |" in report
-    )
+    assert "# TERA Analysis Report — analysis-123 — 2026-12-13" in report
+    assert "**Total tests:** 1" in report
+    assert "| Test case | Analysis status | Validation status | Failure category |" in report
+    assert "Expected \\| actual &lt;script&gt;mismatch&lt;/script&gt;." in report
     assert "SOLUTION_ISSUE — A backend \\| issue." in report
     assert "1. HIGH — Add an assertion — The response code is not checked." in report
     assert "<script>" not in report
@@ -72,15 +68,15 @@ def test_report_lists_confirmed_causes_and_marks_incomplete_case() -> None:
                 "validation": {"status": "NOT_PERFORMED"},
                 "diagnosis": None,
                 "recommendations": [],
-            }
+            },
         ],
     }
 
     report = render_analysis_report(result)
 
-    assert "IN_PROGRESS (анализ теста не завершён)" in report
+    assert "IN_PROGRESS (TEST ANALYSIS NOT COMPLETED)" in report
     assert "AUTO_TEST_ISSUE — Missing assertion<br>SOLUTION_ISSUE — Service unavailable" in report
-    assert "| — | — |" in report
+    assert "| Failure category | `—` |" in report
 
 
 def test_report_includes_test_missing_information_and_only_matching_tasks() -> None:
