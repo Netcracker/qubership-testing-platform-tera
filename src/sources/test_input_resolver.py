@@ -216,10 +216,12 @@ class AllureGitLabTestInputResolver:
                     "clone",
                     "--depth",
                     "1",
+                    "--filter=blob:none",
                     "--single-branch",
                     "--branch",
                     self.branch,
                     "--no-tags",
+                    "--no-checkout",
                     clone_url,
                     str(clone_directory),
                 ],
@@ -228,6 +230,43 @@ class AllureGitLabTestInputResolver:
                 text=True,
                 timeout=self.timeout_seconds,
                 env=environment,
+            )
+            test_generation_path = subprocess.run(
+                ["git", "ls-tree", "-d", "--name-only", "HEAD", "--", "TestGeneration"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_seconds,
+                env=environment,
+                cwd=clone_directory,
+            ).stdout.splitlines()
+            if "TestGeneration" in test_generation_path:
+                subprocess.run(
+                    ["git", "sparse-checkout", "init", "--no-cone"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_seconds,
+                    env=environment,
+                    cwd=clone_directory,
+                )
+                subprocess.run(
+                    ["git", "sparse-checkout", "set", "--no-cone", "TestGeneration/"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_seconds,
+                    env=environment,
+                    cwd=clone_directory,
+                )
+            subprocess.run(
+                ["git", "checkout", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_seconds,
+                env=environment,
+                cwd=clone_directory,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             if clone_directory.exists() and not clone_directory.is_symlink():

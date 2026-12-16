@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -107,30 +108,56 @@ class AllureGitLabResolverTests(unittest.TestCase):
         clone_directory = analysis_directory / "clone"
         summary = {"_tera_summary_source": "https://results.example.test/summary.json"}
 
+        commands: list[list[str]] = []
+
         def fake_clone(*args, **kwargs):
             command = args[0]
-            self.assertIn("--depth", command)
-            self.assertEqual(command[command.index("--depth") + 1], "1")
-            self.assertEqual(command[command.index("--branch") + 1], "master")
-            self.assertEqual(command[-2], "https://git.example.test/group/project.git")
-            self.assertEqual(command[-1], str(clone_directory))
-            self.assertNotIn("test-token", " ".join(command))
-            authorization = kwargs["env"]["GIT_CONFIG_VALUE_0"].partition("Basic ")[2]
-            self.assertEqual(base64.b64decode(authorization), b"oauth2:test-token")
-            (clone_directory / ".git").mkdir(parents=True)
-            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
-            test_case_path = clone_directory / "TestGeneration/tests/TestScenario/case.ts"
-            test_case_path.parent.mkdir(parents=True)
-            test_case_path.write_text("import './helper';", encoding="utf-8")
-            (test_case_path.parent / "helper.ts").write_text("export {};", encoding="utf-8")
-            description_path = clone_directory / "TestGeneration/tests/TestDesign/case-test-description.md"
-            description_path.parent.mkdir(parents=True)
-            description_path.write_text("description", encoding="utf-8")
+            commands.append(command)
+            if command[1] == "clone":
+                self.assertIn("--depth", command)
+                self.assertEqual(command[command.index("--depth") + 1], "1")
+                self.assertIn("--filter=blob:none", command)
+                self.assertIn("--no-checkout", command)
+                self.assertEqual(command[command.index("--branch") + 1], "master")
+                self.assertEqual(command[-2], "https://git.example.test/group/project.git")
+                self.assertEqual(command[-1], str(clone_directory))
+                self.assertNotIn("test-token", " ".join(command))
+                authorization = kwargs["env"]["GIT_CONFIG_VALUE_0"].partition("Basic ")[2]
+                self.assertEqual(base64.b64decode(authorization), b"oauth2:test-token")
+                (clone_directory / ".git").mkdir(parents=True)
+            elif command[1:3] == ["ls-tree", "-d"]:
+                self.assertEqual(kwargs["cwd"], clone_directory)
+                return SimpleNamespace(stdout="TestGeneration\n")
+            elif command[1:3] == ["sparse-checkout", "init"]:
+                self.assertEqual(command[3:], ["--no-cone"])
+            elif command[1:3] == ["sparse-checkout", "set"]:
+                self.assertEqual(command[3:], ["--no-cone", "TestGeneration/"])
+            elif command[1] == "checkout":
+                self.assertEqual(command[2], "HEAD")
+                test_case_path = clone_directory / "TestGeneration/tests/TestScenario/case.ts"
+                test_case_path.parent.mkdir(parents=True)
+                test_case_path.write_text("import './helper';", encoding="utf-8")
+                (test_case_path.parent / "helper.ts").write_text("export {};", encoding="utf-8")
+                description_path = clone_directory / "TestGeneration/tests/TestDesign/case-test-description.md"
+                description_path.parent.mkdir(parents=True)
+                description_path.write_text("description", encoding="utf-8")
+            else:
+                self.fail(f"Unexpected git command: {command}")
 
         with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone) as clone:
             resolver.prepare_repository(analysis_directory, summary)
 
-        self.assertEqual(clone.call_count, 1)
+        self.assertEqual(clone.call_count, 5)
+        self.assertEqual(
+            [command[1:3] for command in commands],
+            [
+                ["clone", "--depth"],
+                ["ls-tree", "-d"],
+                ["sparse-checkout", "init"],
+                ["sparse-checkout", "set"],
+                ["checkout", "HEAD"],
+            ],
+        )
         report = json.dumps({"labels": [{"name": "suite", "value": "case.ts"}]}).encode()
         test_case = resolver._find_test_case(report)
         self.assertIsNotNone(test_case)
@@ -172,10 +199,16 @@ class AllureGitLabResolverTests(unittest.TestCase):
         (clone_directory / ".git" / "config").write_text("incomplete", encoding="utf-8")
 
         def fake_clone(*args, **kwargs):
-            del args, kwargs
-            self.assertFalse((clone_directory / ".git" / "config").exists())
-            (clone_directory / ".git").mkdir(parents=True)
-            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
+            command = args[0]
+            if command[1] == "clone":
+                self.assertFalse((clone_directory / ".git" / "config").exists())
+                (clone_directory / ".git").mkdir(parents=True)
+            elif command[1:3] == ["ls-tree", "-d"]:
+                return SimpleNamespace(stdout="")
+            elif command[1] == "checkout":
+                (clone_directory / "root.txt").write_text("whole project", encoding="utf-8")
+            else:
+                self.fail(f"Unexpected git command: {command}")
 
         with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone) as clone:
             resolver.prepare_repository(
@@ -183,7 +216,38 @@ class AllureGitLabResolverTests(unittest.TestCase):
                 {"_tera_summary_source": "https://results.example.test/summary.json"},
             )
 
-        self.assertEqual(clone.call_count, 1)
+        self.assertEqual(clone.call_count, 3)
+        self.assertTrue((clone_directory / ".git" / "tera-clone-complete").is_file())
+        self.assertTrue((clone_directory / "root.txt").is_file())
+
+    def test_clone_falls_back_to_full_project_when_test_generation_is_missing(self) -> None:
+        resolver = self._resolver(FakeHttp({}))
+        analysis_directory = Path(self.temporary_directory.name) / "analysis" / "analysis-id"
+        analysis_directory.mkdir(parents=True)
+        clone_directory = analysis_directory / "clone"
+        commands: list[list[str]] = []
+
+        def fake_clone(*args, **kwargs):
+            command = args[0]
+            commands.append(command)
+            if command[1] == "clone":
+                (clone_directory / ".git").mkdir(parents=True)
+            elif command[1:3] == ["ls-tree", "-d"]:
+                return SimpleNamespace(stdout="")
+            elif command[1] == "checkout":
+                (clone_directory / "README.md").write_text("whole repository", encoding="utf-8")
+            else:
+                self.fail(f"Unexpected git command: {command}")
+
+        with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone) as clone:
+            resolver.prepare_repository(
+                analysis_directory,
+                {"_tera_summary_source": "https://results.example.test/summary.json"},
+            )
+
+        self.assertEqual(clone.call_count, 3)
+        self.assertFalse(any(command[1] == "sparse-checkout" for command in commands))
+        self.assertTrue((clone_directory / "README.md").is_file())
         self.assertTrue((clone_directory / ".git" / "tera-clone-complete").is_file())
 
     def test_http_test_run_search_uses_run_root_for_nested_summary(self) -> None:
@@ -649,17 +713,26 @@ class AllureGitLabResolverTests(unittest.TestCase):
         clone_directory = analysis_directory / "clone"
 
         def fake_clone(*args, **kwargs):
-            del args, kwargs
-            (clone_directory / ".git").mkdir(parents=True)
-            (clone_directory / ".git" / "tera-clone-complete").write_text("complete\n", encoding="utf-8")
-            scenario_path = clone_directory / "TestGeneration/tests/TestScenario/CreateRca.spec.ts"
-            scenario_path.parent.mkdir(parents=True)
-            scenario_path.write_bytes(test_case)
-            description_path = (
-                clone_directory / "TestGeneration/tests/TestDesign/CreateRca.spec-test-description.md"
-            )
-            description_path.parent.mkdir(parents=True)
-            description_path.write_bytes(b"test description")
+            command = args[0]
+            if command[1] == "clone":
+                (clone_directory / ".git").mkdir(parents=True)
+            elif command[1:3] == ["ls-tree", "-d"]:
+                return SimpleNamespace(stdout="TestGeneration\n")
+            elif command[1:3] == ["sparse-checkout", "init"]:
+                pass
+            elif command[1:3] == ["sparse-checkout", "set"]:
+                pass
+            elif command[1] == "checkout":
+                scenario_path = clone_directory / "TestGeneration/tests/TestScenario/CreateRca.spec.ts"
+                scenario_path.parent.mkdir(parents=True)
+                scenario_path.write_bytes(test_case)
+                description_path = (
+                    clone_directory / "TestGeneration/tests/TestDesign/CreateRca.spec-test-description.md"
+                )
+                description_path.parent.mkdir(parents=True)
+                description_path.write_bytes(b"test description")
+            else:
+                self.fail(f"Unexpected git command: {command}")
 
         with patch("src.sources.test_input_resolver.subprocess.run", side_effect=fake_clone):
             resolver.prepare_repository(analysis_directory, {"_tera_summary_source": summary_url})
