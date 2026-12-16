@@ -46,8 +46,9 @@ checkpoint и хранения остаются фатальными. При о�
 
 1. **Результат формируется LLM на PUBLISH после прохода очереди.** Python Core
    передаёт committed результаты, неполные результаты `IN_PROGRESS`/`FAILED` и
-   целевой lifecycle status. Ответ валидируется по `analysis-result.schema.json`
-   и сохраняется в `analysis_result.json`.
+   целевой lifecycle status. Python Core заменяет `tasks` на сохранённые задачи из
+   `analysis-context`, валидирует полный объект по
+   `analysis-result.schema.json` и сохраняет его в `analysis_result.json`.
 2. **После публикации формируется REPORT.** Markdown-отчёт строится по сохранённому
    `analysis_result.json` как для полного, так и для промежуточного результата.
 3. **Обычный resume продолжает с первого незакоммиченного шага очереди.** Адресный

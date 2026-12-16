@@ -1453,7 +1453,10 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(json.loads(llm.calls[0][1]["context"]["inputs"]["testRunReport"])["name"], "TC-A")
 
     def test_not_validated_and_solution_issue_create_context_and_report_tasks(self) -> None:
-        evidence = _evidence("inputs/tests/TC-A/testRunReport/run.json", "evidence-task-001")
+        evidence_refs = [
+            _evidence(f"inputs/tests/TC-A/testRunReport/{index}.json", f"evidence-task-{index:03d}")
+            for index in range(18)
+        ]
 
         class TaskLLM(FakeLLM):
             def send(
@@ -1495,7 +1498,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                             "expectedBehavior": "HTTP 200",
                             "actualBehavior": {"status": "AVAILABLE", "description": "No status assertion."},
                             "matchStatus": "MISMATCH",
-                            "evidenceRefs": [evidence],
+                            "evidenceRefs": evidence_refs,
                             "reasoning": "The mandatory response assertion is missing.",
                             "missingInformation": [],
                         }
@@ -1509,9 +1512,16 @@ class WorkflowRunnerTests(unittest.TestCase):
                             "status": "SUPPORTED",
                         },
                         "confirmedCauses": [],
-                        "evidenceRefs": [evidence],
+                        "evidenceRefs": evidence_refs,
                         "alternativeHypotheses": [],
                     }
+                elif step_type == "PUBLISH":
+                    if "Сохраняй `currentState.tasks` в `analysisResult.tasks`" not in prompt:
+                        raise AssertionError("PUBLISH prompt must preserve saved task fields.")
+                    for task in response["output"]["analysisResult"]["tasks"]:
+                        task["evidenceRefs"].append(
+                            _evidence("inputs/tests/TC-A/testRunReport/llm-added.json", "evidence-llm-added")
+                        )
                 return json.dumps(response)
 
         self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
@@ -1530,7 +1540,8 @@ class WorkflowRunnerTests(unittest.TestCase):
         triage = next(task for task in state["tasks"] if task["actionType"] == "TRIAGE_SOLUTION_ISSUE")
         self.assertEqual(repair["category"], "AUTO_TEST_ISSUE")
         self.assertEqual(repair["reason"], "The mandatory response assertion is missing.")
-        self.assertEqual(repair["evidenceRefs"], [evidence])
+        self.assertEqual(repair["evidenceRefs"], evidence_refs)
+        self.assertEqual(triage["evidenceRefs"], evidence_refs)
         for task in (repair, triage):
             self.assertEqual(
                 task["request"]["context"]["testDescriptionPath"],
@@ -1539,7 +1550,7 @@ class WorkflowRunnerTests(unittest.TestCase):
             self.assertNotIn("testDescription", task["request"]["context"])
             self.assertNotIn("Must pass.", json.dumps(task["request"]))
         self.assertEqual(triage["category"], "SOLUTION_ISSUE")
-        self.assertEqual(triage["request"]["context"]["evidenceRefs"], [evidence])
+        self.assertEqual(triage["request"]["context"]["evidenceRefs"], evidence_refs)
         self.assertTrue((analysis_directory / triage["requestRef"]).is_file())
         self.assertEqual(
             json.loads((analysis_directory / triage["requestRef"]).read_text(encoding="utf-8")),

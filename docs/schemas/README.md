@@ -6,7 +6,7 @@
 
 | Схема                                                                | Назначение                                                                                                                                    |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`analysis-result.schema.json`](analysis-result.schema.json)         | Контракт полного объекта `analysis_result.json`, генерируемого LLM на PUBLISH                                                                 |
+| [`analysis-result.schema.json`](analysis-result.schema.json)         | Контракт полного объекта `analysis_result.json`, сформированного на шаге PUBLISH и проверенного Python Core                               |
 | [`analysis-context.schema.json`](analysis-context.schema.json)       | Схема содержимого `analysis-context.json`                                                                                                     |
 | [`step-result.schema.json`](step-result.schema.json)                 | Контракт `steps/step-XXX.json` и элемента `workflow.steps[]`, включая полный output `PUBLISH` и сохранённый граф импортов `TEST_CASE`       |
 | [`step-request.schema.json`](step-request.schema.json)               | Legacy: исторический файловый вход LLM-этапа `steps/step-XXX.request.json` (Python Core → Agent Layer)                                        |
@@ -79,9 +79,11 @@
 8. **Целевой прямой вызов LLM (черновик).** Python Core готовит контекст, вызывает LLM внутри workflow и проверяет typed envelope по
    `llm-stage-response.schema.json`, затем проверяет stage output применимой схемой и сохраняет результат. `WAITING_FOR_LLM` и handoff не используются
    как целевой lifecycle. Схема envelope и PI-контракты остаются `DRAFT`.
-8a. **PUBLISH.** Прямой ответ `PUBLISH` имеет `stepType = PUBLISH` и `output.analysisResult`, содержащий полный объект по
-    `analysis-result.schema.json`. Целевые `analysisId`, `analysisDate` (дата каталога `YYYY-MM-DD`) и `analysisStatus` передаются Python Core;
-    ответ должен повторить идентификаторы и статус контекста. Повтор PUBLISH использует сохранённые результаты и не запускает диагностику.
+8a. **PUBLISH.** Прямой ответ `PUBLISH` имеет `stepType = PUBLISH` и `output.analysisResult` по
+    `analysis-result.schema.json`. LLM формирует полный результат и task-backed рекомендации; Python Core заменяет поле `tasks` на сохранённый
+    `analysis-context.tasks`, проверяет полный результат по той же схеме и валидирует межполевые инварианты до сохранения. Целевые `analysisId`,
+    `analysisDate` (дата каталога `YYYY-MM-DD`) и `analysisStatus` передаются Python Core; ответ должен повторить их. Повтор PUBLISH использует сохранённые
+    результаты и не запускает диагностику.
 8b. **Вход `VALIDATE_TEST_CASE`.** Запрос проверяется по `validate-test-case-request.schema.json`, отдельно от схемы ответа. `dependency_map` — список
     смежности по внутренним snapshot refs; каждый узел соответствует переданному файлу TestCase или его зависимости, а `imports` перечисляет прямые
     импорты. Граф сохраняется в output шага `TEST_CASE` и повторно используется при resume.
@@ -92,7 +94,8 @@
 9. **`tasks[].channel`** (analysis-state): `ISSUE` (подготовленная/передаваемая задача `REPAIR_TEST`) или `STORAGE` (запрос в активном хранилище); у
    `REPAIR_TEST` issue-поля становятся непустыми только после успешного `create_issue`, у `STORAGE` `requestRef` заполнен, `issueUrl = null`. Все три
    создаваемых типа задач (`REPAIR_TEST`, `TRIAGE_SOLUTION_ISSUE`, `GENERATE_DESCRIPTION`) хранятся в `analysis-context.json.tasks[]` с `category`,
-   `reason`, `evidenceRefs` и `request`, а затем без потери передаются в итоговый результат и Markdown-отчёт. `REPAIR_TEST` создаётся при `NOT_VALIDATED`,
+   `reason`, `evidenceRefs` и `request`; Python Core переносит этот массив без изменений в итоговый результат и Markdown-отчёт. LLM использует задачи только
+   для подготовки task-backed рекомендаций. `REPAIR_TEST` создаётся при `NOT_VALIDATED`,
    `TRIAGE_SOLUTION_ISSUE` только при `failureCategory = SOLUTION_ISSUE`, `GENERATE_DESCRIPTION` — при включённой настройке и штатном отсутствии TestDescription.
 10. **`analysis_result.tasks[].request`**: ссылка на существующую `request.schema.json`; для `REPAIR_TEST` используется `$defs.autotestFix`, для
     `GENERATE_DESCRIPTION` — `$defs.testDescriptionGeneration`. Ветка `REPAIR_TEST` публикуется до Issue с `approvalStatus = PENDING`; решение после

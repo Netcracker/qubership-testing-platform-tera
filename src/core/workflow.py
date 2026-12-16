@@ -3814,23 +3814,23 @@ class WorkflowRunner:
         )
         output = response.get("output")
         result = output.get("analysisResult") if isinstance(output, dict) else None
-        _validate_schema(result, "analysis-result.schema.json", self._registry)
         if not isinstance(result, dict):
             raise WorkflowError("PUBLISH output.analysisResult must be an object.")
+        result["tasks"] = json.loads(json.dumps(state["tasks"]))
+        _validate_schema(result, "analysis-result.schema.json", self._registry)
         if result.get("analysisId") != analysis_id:
             raise WorkflowError("PUBLISH returned a different analysisId.")
         if result.get("testRunExecutionId") != execution_id:
             raise WorkflowError("PUBLISH returned a different testRunExecutionId.")
         if result.get("analysisDate") != analysis_date:
             raise WorkflowError("PUBLISH returned a different analysisDate.")
-        _validate_schema(result, "analysis-result.schema.json", self._registry)
         if result.get("analysisStatus") != target_status:
             raise WorkflowError(f"PUBLISH did not return the requested {target_status} status.")
-        self._validate_published_tasks(result, state["tasks"])
         expected_ids = [test["testCaseId"] for test in tests]
         result_ids = [item["testCaseId"] for item in result["testResults"]]
         if result_ids != expected_ids:
             raise WorkflowError("PUBLISH testResults must preserve the eligible queue order and IDs.")
+        self._validate_published_tasks(result, state["tasks"])
         self._raise_if_cancel_requested()
         with self.cancellation_lock:
             self._raise_if_cancel_requested()

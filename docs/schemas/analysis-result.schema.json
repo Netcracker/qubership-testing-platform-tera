@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "analysis-result.schema.json",
   "title": "TERA Analysis Result",
-  "description": "Контракт полного объекта analysis_result.json. На шаге PUBLISH LLM формирует результат по сохранённым данным и получает от Python Core analysisId и analysisDate; Core проверяет соответствие этих идентификаторов и публикует результат. Root COMPLETED означает, что обработка очереди завершена, и допускает отдельные testResults[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного per-test Self-check (D1 §9, §13; D2 §14.1).",
+  "description": "Контракт полного объекта analysis_result.json. На шаге PUBLISH LLM формирует полный результат по сохранённым данным; Python Core заменяет tasks массивом из авторитетного analysis-context, затем валидирует и сохраняет полный результат. Root COMPLETED означает, что обработка очереди завершена, и допускает отдельные testResults[].analysisStatus = INSUFFICIENT_DATA, включая исход после неуспешного per-test Self-check (D1 §9, §13; D2 §14.1).",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -286,7 +286,6 @@ def test_publish_retries_once_with_schema_errors_and_keeps_strict_format() -> No
                 "analysisDate": "2026-12-13",
                 "testRunExecutionId": "run-1",
                 "analysisStatus": "COMPLETED",
-                "tasks": [],
                 "nextAction": None,
                 "missingInformation": [],
                 "testResults": [],
@@ -295,6 +294,12 @@ def test_publish_retries_once_with_schema_errors_and_keeps_strict_format() -> No
     }
     corrected_response = {
         **invalid_response,
+        "output": {
+            "analysisResult": {
+                **invalid_response["output"]["analysisResult"],
+                "tasks": [],
+            }
+        },
         "evidenceRefs": [],
         "missingInformation": [],
     }

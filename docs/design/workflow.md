@@ -168,8 +168,8 @@ sequenceDiagram
     Note over Core: Ошибка обработки одного кейса фиксируется как per-test FAILED; очередь продолжается. Ошибки checkpoint и хранения фатальны.
 
     Core->>LLM: Вызвать PUBLISH с завершёнными и уже начатыми результатами и целевым lifecycle status
-    LLM-->>Core: Полный analysisResult
-    Core->>Core: Проверить схему, идентификаторы анализа и порядок очереди
+    LLM-->>Core: Полный analysisResult и task-backed рекомендации
+    Core->>Core: Заменить tasks сохранённым списком; проверить контракт, идентификаторы и порядок очереди
     Core->>Store: Сохранить шаг PUBLISH, analysis_result.json и итоговое состояние
     Core-->>Events: Завершён этап PUBLISH
     Events-->>Reporter: Показать событие
