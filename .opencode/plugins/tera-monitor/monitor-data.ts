@@ -408,6 +408,11 @@ function stepDetail(step: JsonObject | undefined): string | undefined {
   ) return undefined
 
   const missing = Array.isArray(step?.missingInformation) ? step.missingInformation : []
+  const inputLabels: Record<string, string> = {
+    testRunReport: "TestRun report",
+    testCase: "TestCase",
+    testDescription: "TestDescription",
+  }
   const items = missing
     .map(asObject)
     .filter((item): item is JsonObject => item !== undefined)
@@ -415,7 +420,8 @@ function stepDetail(step: JsonObject | undefined): string | undefined {
     .filter((item): item is string =>
       item === "testRunReport" || item === "testCase" || item === "testDescription",
     )
-  return items.length > 0 ? items.join(", ") : undefined
+    .map((item) => inputLabels[item])
+  return items.length > 0 ? `Missing: ${items.join(", ")}` : undefined
 }
 
 function phaseFromStep(step: JsonObject | undefined): string | undefined {
@@ -445,11 +451,9 @@ function aggregatePrepareStatus(steps: PhaseView[]): string {
   return "PENDING"
 }
 
-function displayStepStatus(step: JsonObject | undefined, processPhaseReached: boolean): string {
-  const status = stepStatus(step)
-  return processPhaseReached && ["PENDING", "WAITING_FOR_DATA"].includes(status)
-    ? "COMPLETED"
-    : status
+function displayPhaseStatus(step: JsonObject | undefined, processPhaseReached: boolean): string {
+  if (step) return stepStatus(step)
+  return processPhaseReached ? "COMPLETED" : "PENDING"
 }
 
 function testStatus(test: JsonObject, steps: JsonObject[]): TestView["status"] {
@@ -492,6 +496,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     const testCaseId = stringField(test, "testCaseId")
     const steps = testSteps.get(testCaseId) ?? []
     const error = asObject(test.error)
+    const activeStep = steps.find((step) => isCurrentStep(stepStatus(step)))
     const nextUncommittedStep = steps.find((step) => step.stepCommitted === false)
     const nextStepType = asString(nextUncommittedStep?.stepType)
     const nextInputPhase = nextStepType === "DESCRIPTION"
@@ -502,7 +507,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     return {
       testCaseId,
       status: testStatus(test, steps),
-      detail: asString(error?.code),
+      detail: asString(error?.code) ?? stepDetail(activeStep),
       canResume: resumeAllowed && (
         nextUncommittedStep !== undefined || reportRetryTestCaseId === testCaseId
       ),
@@ -516,29 +521,46 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
   const waitingTest = tests.find(
     (test) => testStatus(test, testSteps.get(stringField(test, "testCaseId")) ?? []) === "WAITING_FOR_DATA",
   )
-  const mostRecentlyProcessedTest = tests.reduce<JsonObject | undefined>((latest, candidate) => {
-    const latestTimestamp = (test: JsonObject | undefined): number => {
-      if (!test) return Number.NEGATIVE_INFINITY
-      const stepTimestamps = stepsFor(test)
+  const latestTest = (candidates: JsonObject[]): JsonObject | undefined => {
+    let latest: JsonObject | undefined
+    let latestTimestamp = Number.NEGATIVE_INFINITY
+    for (const candidate of candidates) {
+      const stepTimestamps = stepsFor(candidate)
         .map((step) => asString(step.completedAt))
         .filter((timestamp): timestamp is string => timestamp !== undefined)
         .map(Date.parse)
         .filter(Number.isFinite)
-      const workflowUpdatedAt = asString(asObject(test.workflow)?.updatedAt)
+      const workflowUpdatedAt = asString(asObject(candidate.workflow)?.updatedAt)
       const workflowTimestamp = workflowUpdatedAt ? Date.parse(workflowUpdatedAt) : Number.NaN
-      return Math.max(...stepTimestamps, workflowTimestamp)
+      const candidateTimestamp = Math.max(
+        ...stepTimestamps,
+        Number.isFinite(workflowTimestamp) ? workflowTimestamp : Number.NEGATIVE_INFINITY,
+      )
+      if (candidateTimestamp >= latestTimestamp) {
+        latest = candidate
+        latestTimestamp = candidateTimestamp
+      }
     }
-    return latestTimestamp(candidate) >= latestTimestamp(latest) ? candidate : latest
-  }, undefined) ?? tests.at(-1)
-  const focusTest = currentTest ?? waitingTest ?? (
-    currentTestId || processReachedPublishOrReport ? mostRecentlyProcessedTest : undefined
-  )
+    return latest
+  }
+  const mostRecentlyUpdatedTest = latestTest(tests)
+  const mostRecentlyProcessedTest = latestTest(tests.filter((test) =>
+    stepsFor(test).some((step) =>
+      DISPLAYED_PHASES.includes(asString(step.stepType) as (typeof DISPLAYED_PHASES)[number]) &&
+      stepStatus(step) !== "PENDING",
+    ),
+  ))
+  const focusTest = processReachedPublishOrReport
+    ? mostRecentlyProcessedTest ?? waitingTest ?? mostRecentlyUpdatedTest
+    : currentTest ?? waitingTest ?? (
+      currentTestId ? mostRecentlyProcessedTest ?? mostRecentlyUpdatedTest : undefined
+    )
   const focusSteps = stepsFor(focusTest)
   const prepareSubsteps = PREPARE_STEP_TYPES.map((stepType) => {
     const step = prepareStep(focusSteps, stepType)
     return {
       phase: stepType,
-      status: displayStepStatus(step, processReachedPublishOrReport),
+      status: displayPhaseStatus(step, processReachedPublishOrReport && focusSteps.length === 0),
       detail: stepDetail(step),
       startedAt: asString(step?.startedAt),
       completedAt: asString(step?.completedAt),
@@ -556,7 +578,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     const step = focusSteps.find((candidate) => candidate.stepType === phaseName)
     phases.push({
       phase: phaseName,
-      status: displayStepStatus(step, processReachedPublishOrReport),
+      status: displayPhaseStatus(step, processReachedPublishOrReport && focusSteps.length === 0),
       detail: stepDetail(step),
       startedAt: asString(step?.startedAt),
       completedAt: asString(step?.completedAt),
@@ -565,7 +587,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
 
   phases.push({
     phase: "PUBLISH",
-    status: displayStepStatus(publishStep, reportActive),
+    status: stepStatus(publishStep),
     detail: stepDetail(publishStep),
     startedAt: asString(publishStep?.startedAt),
     completedAt: asString(publishStep?.completedAt),

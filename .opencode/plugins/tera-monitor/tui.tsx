@@ -421,11 +421,6 @@ function AnalysisDetails(props: {
   const [now, setNow] = createSignal(Date.now())
   const durationTimer = setInterval(() => setNow(Date.now()), 1_000)
   onCleanup(() => clearInterval(durationTimer))
-  const durationNow = () => {
-    if (props.view.analysisStatus === "IN_PROGRESS") return now()
-    const updatedAt = Date.parse(props.view.updatedAt)
-    return Number.isFinite(updatedAt) ? updatedAt : now()
-  }
   const tests = () => props.view.tests
   const failedTests = () => visibleTests(tests(), "FAILED")
   const waitingTests = () => visibleTests(tests(), "WAITING_FOR_DATA")
@@ -466,7 +461,7 @@ function AnalysisDetails(props: {
 
       <text fg={props.theme.text.base}>Phases</text>
       <For each={props.view.phases}>
-        {(phase) => <PhaseRow phase={phase} theme={props.theme} now={durationNow()} />}
+        {(phase) => <PhaseRow phase={phase} theme={props.theme} now={now()} />}
       </For>
 
       <text fg={props.theme.text.base}>Tests</text>
@@ -489,7 +484,14 @@ function AnalysisDetails(props: {
           ? `${waitingCount()} · ${waitingTests().map((test) => test.testCaseId).join(", ")}${waitingCount() > waitingTests().length ? ", …" : ""}`
           : "0"}
       </text>
-      <text fg={props.theme.text.muted}>Active: {processingCount()} · queued: {pendingCount()}</text>
+      <For each={waitingTests()}>
+        {(test) => (
+          <text fg={phaseColor(props.theme, "WAITING_FOR_DATA")}>
+            {test.testCaseId}{test.detail ? `: ${test.detail}` : ""}
+          </text>
+        )}
+      </For>
+      <text fg={props.theme.text.muted}>Active: {processingCount()} · Queued: {pendingCount()}</text>
       <text fg={props.theme.text.muted}>
         Insufficient data for analysis: {insufficientDataCount() > 0
           ? `${insufficientDataCount()} · ${insufficientTests().map((test) => test.testCaseId).join(", ")}${insufficientDataCount() > insufficientTests().length ? ", …" : ""}`

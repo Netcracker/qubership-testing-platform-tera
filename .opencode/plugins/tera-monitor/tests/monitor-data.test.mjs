@@ -126,6 +126,14 @@ test("calculates completed, active, and PREPARE phase durations", () => {
   assert.equal(phaseDurationMs(prepare, now), 90_000)
   assert.equal(phaseDurationMs(active, now), 60_000)
   assert.equal(phaseDurationMs(active, Date.parse("2026-12-13T10:02:15Z")), 15_000)
+  assert.equal(
+    phaseDurationMs({
+      phase: "PUBLISH",
+      status: "IN_PROGRESS",
+      startedAt: "2026-12-13T10:00:00Z",
+    }, now),
+    180_000,
+  )
   assert.equal(formatDuration(phaseDurationMs(prepare, now)), "1m 30s")
   assert.equal(formatDuration(61_000), "1m 01s")
   assert.equal(formatDuration(30_000), "30s")
@@ -370,6 +378,86 @@ test("renders completed test phases while PUBLISH is active", async (t) => {
     phaseDurationMs(view.phases.find(({ phase }) => phase === "VALIDATE_TEST_CASE")),
     1_000,
   )
+})
+
+test("keeps the last processed test phases visible while a later test waits for TestDescription", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const waiting = testState("waiting-test", "IN_PROGRESS", [
+    step("TEST_RUN", "COMPLETED"),
+    step("TEST_CASE", "COMPLETED"),
+    {
+      ...step("DESCRIPTION", "WAITING_FOR_DATA"),
+      startedAt: "2026-12-16T11:36:36.567612Z",
+      missingInformation: [{ item: "testDescription", reason: "No description was found." }],
+    },
+    step("VALIDATE_TEST_CASE", "PENDING"),
+    step("ANALYZE_EXECUTION", "PENDING"),
+    step("CLASSIFY_FAILURE", "PENDING"),
+  ], 1)
+  waiting.workflow.updatedAt = "2026-12-16T11:45:00.000000Z"
+  const completed = testState("completed-test", "COMPLETED", [
+    step("TEST_RUN", "COMPLETED"),
+    step("TEST_CASE", "COMPLETED"),
+    step("DESCRIPTION", "COMPLETED"),
+    step("VALIDATE_TEST_CASE", "COMPLETED"),
+    step("ANALYZE_EXECUTION", "COMPLETED"),
+    step("CLASSIFY_FAILURE", "COMPLETED"),
+  ], 2)
+  for (const [index, testStep] of completed.workflow.steps.entries()) {
+    testStep.startedAt = `2026-12-16T11:40:0${index}Z`
+    testStep.completedAt = `2026-12-16T11:40:0${index + 1}Z`
+  }
+  completed.workflow.updatedAt = "2026-12-16T11:40:07.000000Z"
+  const value = state(DATED_ID, [waiting, completed], {
+    status: "WAITING_FOR_DATA",
+    queue: { order: ["waiting-test", "completed-test"], currentIndex: 0 },
+    progress: {
+      totalTests: 2,
+      completedTests: 1,
+      currentTestId: null,
+      currentStepId: "step-publish",
+    },
+    checkpoint: {
+      checkpointId: "checkpoint-publish",
+      activeTestCaseId: null,
+      activeStepId: "step-publish",
+      lastCompletedStepId: "step-0002-classify_failure",
+    },
+    orchestration: {
+      steps: [
+        step("PREPARE_SUMMARY", "COMPLETED", "step-prepare-summary"),
+        step("PROCESS_TESTS", "COMPLETED", "step-process-tests"),
+        step("PUBLISH", "IN_PROGRESS", "step-publish"),
+      ],
+    },
+  })
+  await writeState(path.join(root, DATED_ID), value)
+
+  const [reference] = await listAnalyses(root)
+  const view = await readAnalysisSnapshot(root, reference)
+
+  assert.ok(view)
+  assert.equal(view.currentPhase, "PUBLISH")
+  assert.equal(view.phases[0].substeps?.[2].status, "COMPLETED")
+  assert.equal(view.tests.find(({ testCaseId }) => testCaseId === "waiting-test")?.status, "WAITING_FOR_DATA")
+  assert.equal(view.tests.find(({ testCaseId }) => testCaseId === "waiting-test")?.detail, "Missing: TestDescription")
+  assert.deepEqual(
+    view.phases.slice(1, 4).map(({ phase, status, startedAt, completedAt }) => [
+      phase,
+      status,
+      startedAt,
+      completedAt,
+    ]),
+    [
+      ["VALIDATE_TEST_CASE", "COMPLETED", "2026-12-16T11:40:03Z", "2026-12-16T11:40:04Z"],
+      ["ANALYZE_EXECUTION", "COMPLETED", "2026-12-16T11:40:04Z", "2026-12-16T11:40:05Z"],
+      ["CLASSIFY_FAILURE", "COMPLETED", "2026-12-16T11:40:05Z", "2026-12-16T11:40:06Z"],
+    ],
+  )
+  assert.equal(phaseDurationMs(view.phases[1]), 1_000)
+  assert.equal(phaseDurationMs(view.phases[2]), 1_000)
+  assert.equal(phaseDurationMs(view.phases[3]), 1_000)
 })
 
 test("renders completed test phases and PUBLISH while REPORT is active", async (t) => {
