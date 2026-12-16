@@ -218,6 +218,9 @@ class FakeLLM:
         self.calls.append((str(step_type), dict(context)))
         self.prompts.append((str(step_type), prompt))
         stage = step_type
+        stage_context = context if stage == "VALIDATE_TEST_CASE" else context["context"]
+        if stage != "VALIDATE_TEST_CASE":
+            assert context["prompt"] == prompt
         if stage == "VALIDATE_TEST_CASE":
             response = {
                 "stepType": stage,
@@ -254,8 +257,8 @@ class FakeLLM:
             }
         elif stage == "PUBLISH":
             results = []
-            tasks = context["currentState"]["tasks"]
-            for item in context["committedResults"]:
+            tasks = stage_context["currentState"]["tasks"]
+            for item in stage_context["committedResults"]:
                 if item.get("analysisStatus") in {"IN_PROGRESS", "FAILED", "PENDING"}:
                     result_item = dict(item)
                 else:
@@ -292,10 +295,10 @@ class FakeLLM:
                 )
             result = {
                 "schemaVersion": "1.0",
-                "analysisId": context["analysisId"],
-                "analysisDate": context["analysisDate"],
-                "testRunExecutionId": context["testRunExecutionId"],
-                "analysisStatus": context.get("targetAnalysisStatus", "COMPLETED"),
+                "analysisId": stage_context["analysisId"],
+                "analysisDate": stage_context["analysisDate"],
+                "testRunExecutionId": stage_context["testRunExecutionId"],
+                "analysisStatus": stage_context.get("targetAnalysisStatus", "COMPLETED"),
                 "tasks": [dict(task) for task in tasks],
                 "nextAction": None,
                 "missingInformation": [],
@@ -857,17 +860,33 @@ class WorkflowRunnerTests(unittest.TestCase):
                 "PUBLISH",
             ],
         )
-        self.assertIn("validationResult", llm.calls[1][1])
+        self.assertIn("validationResult", llm.calls[1][1]["context"])
         self.assertEqual(
-            llm.calls[1][1]["validationResult"],
+            llm.calls[1][1]["context"]["validationResult"],
             {"matrix": []},
         )
-        self.assertIn("executionAnalysis", llm.calls[2][1])
+        self.assertIn("executionAnalysis", llm.calls[2][1]["context"])
         self.assertEqual(
-            llm.calls[2][1]["executionAnalysis"]["analysis"]["executionSummary"],
+            llm.calls[2][1]["context"]["executionAnalysis"]["analysis"]["executionSummary"],
             "The test execution is captured in the report.",
         )
-        self.assertEqual(len(llm.calls[-1][1]["committedResults"]), 3)
+        self.assertEqual(len(llm.calls[-1][1]["context"]["committedResults"]), 3)
+        schema_root = Path(__file__).resolve().parents[1] / "docs" / "schemas"
+        schema_documents = {
+            path.name: json.loads(path.read_text(encoding="utf-8")) for path in schema_root.glob("*.schema.json")
+        }
+        registry = Registry()
+        for schema_name, schema_document in schema_documents.items():
+            registry = registry.with_resource(schema_name, Resource.from_contents(schema_document))
+        request_schemas = {
+            "ANALYZE_EXECUTION": "analyze-execution-request.schema.json",
+            "CLASSIFY_FAILURE": "classify-failure-request.schema.json",
+            "PUBLISH": "publish-request.schema.json",
+        }
+        for stage, request in llm.calls:
+            if stage in request_schemas:
+                Draft202012Validator(schema_documents[request_schemas[stage]], registry=registry).validate(request)
+                self.assertEqual(request["prompt"], next(text for name, text in llm.prompts if name == stage))
         self.assertEqual(
             resolver.calls,
             [
@@ -1425,13 +1444,13 @@ class WorkflowRunnerTests(unittest.TestCase):
             description_task["taskId"],
             (analysis_directory / "analysis_report.md").read_text(encoding="utf-8"),
         )
-        self.assertEqual(llm.calls[0][1]["validationResult"], {"matrix": []})
+        self.assertEqual(llm.calls[0][1]["context"]["validationResult"], {"matrix": []})
         self.assertIn("специальный этап TERA `ANALYZE_EXECUTION`", llm.prompts[0][1])
         self.assertIn("специальный этап TERA `CLASSIFY_FAILURE`", llm.prompts[1][1])
         self.assertIn("один шаг TERA: PUBLISH", llm.prompts[2][1])
         self.assertNotIn("специальный этап TERA", llm.prompts[2][1])
-        self.assertIn("test source", llm.calls[0][1]["inputs"]["testCase"])
-        self.assertEqual(json.loads(llm.calls[0][1]["inputs"]["testRunReport"])["name"], "TC-A")
+        self.assertIn("test source", llm.calls[0][1]["context"]["inputs"]["testCase"])
+        self.assertEqual(json.loads(llm.calls[0][1]["context"]["inputs"]["testRunReport"])["name"], "TC-A")
 
     def test_not_validated_and_solution_issue_create_context_and_report_tasks(self) -> None:
         evidence = _evidence("inputs/tests/TC-A/testRunReport/run.json", "evidence-task-001")

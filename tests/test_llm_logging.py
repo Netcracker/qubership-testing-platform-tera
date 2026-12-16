@@ -73,6 +73,31 @@ def test_send_logs_exact_prompt_full_answer_and_file_references_without_contents
     assert file_content not in caplog.text
 
 
+def test_send_uses_stage_request_envelope_without_appending_prompt_again() -> None:
+    output_text = json.dumps(
+        {
+            "stepType": "ANALYZE_EXECUTION",
+            "output": {
+                "analysis": {
+                    "executionSummary": "The test execution is captured in the report.",
+                    "firstSignificantDeviation": None,
+                }
+            },
+            "evidenceRefs": [],
+            "missingInformation": [],
+        }
+    )
+    client = FakeClient(output_text)
+    llm = LLMClient(model="test-model", client=client)
+    prompt = "Stage prompt"
+    request = {"prompt": prompt, "context": {"analysisId": "analysis-1"}}
+
+    llm.send(prompt, request, step_type="ANALYZE_EXECUTION")
+
+    assert client.responses.request is not None
+    assert client.responses.request["input"] == json.dumps(request, ensure_ascii=False, separators=(",", ":"))
+
+
 def test_send_text_logs_report_exchange(caplog: Any) -> None:
     output_text = "# Report\n\n| A | B |\n|---|---|\n"
     client = FakeClient(output_text)

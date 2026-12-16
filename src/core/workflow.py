@@ -3351,6 +3351,8 @@ class WorkflowRunner:
         request_context: Mapping[str, Any] | str = context
         if stage == "VALIDATE_TEST_CASE":
             request_context = self._build_validate_test_case_request(prompt, context)
+        else:
+            request_context = self._build_stage_request(stage, prompt, context)
         try:
             response_text = self.llm_client.send(
                 prompt,
@@ -3369,6 +3371,21 @@ class WorkflowRunner:
         except (ValueError, OSError, json.JSONDecodeError) as exc:
             raise WorkflowError(f"Invalid {stage} response: {exc}") from exc
         return response
+
+    @staticmethod
+    def _build_stage_request(stage: str, prompt: str, context: Mapping[str, Any]) -> dict[str, Any]:
+        """Build and validate the schema-backed input payload for an LLM stage."""
+        schema_names = {
+            "ANALYZE_EXECUTION": "analyze-execution-request.schema.json",
+            "CLASSIFY_FAILURE": "classify-failure-request.schema.json",
+            "PUBLISH": "publish-request.schema.json",
+        }
+        schema_name = schema_names.get(stage)
+        if schema_name is None:
+            raise WorkflowError(f"No request schema is configured for LLM stage {stage}.")
+        request = {"prompt": prompt, "context": dict(context)}
+        _validate_schema(request, schema_name, _load_schema_registry())
+        return request
 
     @staticmethod
     def _build_validate_test_case_request(prompt: str, context: Mapping[str, Any]) -> dict[str, Any]:

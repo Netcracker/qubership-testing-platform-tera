@@ -15,6 +15,10 @@
 | `../agent-layer/contracts/publish.md` (No document currently)        | Черновой контракт PI-005: полный отчётный результат LLM на PUBLISH                                                                            |
 | [`input-manifest.schema.json`](input-manifest.schema.json)           | Контракт `inputs/manifest.json`, связывающий внешние источники и snapshots анализа                                                            |
 | [`validate-test-case-request.schema.json`](validate-test-case-request.schema.json) | Входной payload LLM этапа `VALIDATE_TEST_CASE`, включая snapshots файлов и граф импортов |
+| [`analyze-execution-request.schema.json`](analyze-execution-request.schema.json) | Входной payload LLM-этапа `ANALYZE_EXECUTION` |
+| [`classify-failure-request.schema.json`](classify-failure-request.schema.json) | Входной payload LLM-этапа `CLASSIFY_FAILURE` |
+| [`publish-request.schema.json`](publish-request.schema.json) | Входной payload LLM-этапа `PUBLISH` |
+| [`llm-stage-request-common.schema.json`](llm-stage-request-common.schema.json) | Общие определения полей запросов `ANALYZE_EXECUTION`, `CLASSIFY_FAILURE` и `PUBLISH` |
 | [`evidence-ref.schema.json`](evidence-ref.schema.json)               | Общая структура `evidenceRefs[]` с внутренним sourceRef и location                                                                            |
 | [`conformance-matrix.schema.json`](conformance-matrix.schema.json)   | Матрица соответствия (внутри `output.matrix` шага `VALIDATE_TEST_CASE`), включая `REQ-NNN`, `requirement.sourceRefs` и nullable `mandatory`   |
 | [`execution-analysis.schema.json`](execution-analysis.schema.json)   | Структура `output.analysis` шага `ANALYZE_EXECUTION`                                                                                          |
@@ -81,6 +85,10 @@
 8b. **Вход `VALIDATE_TEST_CASE`.** Запрос проверяется по `validate-test-case-request.schema.json`, отдельно от схемы ответа. `dependency_map` — список
     смежности по внутренним snapshot refs; каждый узел соответствует переданному файлу TestCase или его зависимости, а `imports` перечисляет прямые
     импорты. Граф сохраняется в output шага `TEST_CASE` и повторно используется при resume.
+ 8c. **Входы остальных LLM-этапов.** Запросы `ANALYZE_EXECUTION`, `CLASSIFY_FAILURE` и `PUBLISH` содержат `prompt` и подготовленный `context` и
+     проверяются Python Core до вызова LLM по отдельным схемам `analyze-execution-request.schema.json`,
+     `classify-failure-request.schema.json` и `publish-request.schema.json`. Общие определения находятся в
+     `llm-stage-request-common.schema.json`; `LLMClient` передаёт payload как единое сериализованное значение без повторного добавления prompt.
 9. **`tasks[].channel`** (analysis-state): `ISSUE` (подготовленная/передаваемая задача `REPAIR_TEST`) или `STORAGE` (запрос в активном хранилище); у
    `REPAIR_TEST` issue-поля становятся непустыми только после успешного `create_issue`, у `STORAGE` `requestRef` заполнен, `issueUrl = null`. Все три
    создаваемых типа задач (`REPAIR_TEST`, `TRIAGE_SOLUTION_ISSUE`, `GENERATE_DESCRIPTION`) хранятся в `analysis-context.json.tasks[]` с `category`,

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "publish-request.schema.json",
+  "title": "Входной запрос LLM PUBLISH",
+  "description": "Payload прямого вызова PUBLISH: prompt, целевой статус, зафиксированные результаты и текущее состояние анализа.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["prompt", "context"],
+  "properties": {
+    "prompt": { "type": "string", "minLength": 1 },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysisId",
+        "analysisDate",
+        "testRunExecutionId",
+        "targetAnalysisStatus",
+        "committedResults",
+        "currentState"
+      ],
+      "properties": {
+        "analysisId": { "type": "string", "minLength": 1 },
+        "analysisDate": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "testRunExecutionId": { "type": "string", "minLength": 1 },
+        "targetAnalysisStatus": { "type": "string", "enum": ["COMPLETED", "WAITING_FOR_DATA", "PARTIAL"] },
+        "committedResults": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "llm-stage-request-common.schema.json#/$defs/completedTestResult" },
+              { "$ref": "llm-stage-request-common.schema.json#/$defs/interimTestResult" }
+            ]
+          }
+        },
+        "currentState": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tasks", "missingInformation", "queueOrder"],
+          "properties": {
+            "tasks": {
+              "type": "array",
+              "items": { "$ref": "llm-stage-request-common.schema.json#/$defs/task" }
+            },
+            "missingInformation": { "type": "array", "maxItems": 0 },
+            "queueOrder": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    }
+  }
+}

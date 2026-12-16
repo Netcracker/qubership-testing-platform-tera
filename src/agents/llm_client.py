@@ -552,7 +552,7 @@ class LLMClient:
         )
         input_text = (
             context_text
-            if step_type == "VALIDATE_TEST_CASE" and isinstance(context, Mapping) and "prompt" in context
+            if isinstance(context, Mapping) and "prompt" in context and "context" in context
             else f"{prompt}\n\n## Входные данные\n{context_text}"
         )
         request: dict[str, Any] = {"model": self.model, "input": input_text}
