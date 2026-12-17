@@ -15,6 +15,7 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer
 from src.core.logging_config import configure_logging
 from src.core.progress_bridge import ProgressBridgeReporter
+from src.core.test_scheduler import get_process_test_scheduler
 from src.core.workflow import WorkflowError, WorkflowRunner
 from src.core.workflow_events import (
     ConsoleReporter,
@@ -54,6 +55,13 @@ class _ActiveWorkflow:
 
 _ACTIVE_WORKFLOWS: dict[str, _ActiveWorkflow] = {}
 _BACKGROUND_WORKFLOW_TASKS: set[asyncio.Task[dict[str, Any]]] = set()
+
+
+def _thread_pool_size() -> int:
+    """Load the configured process-wide test worker limit."""
+    from src.config.config import Config  # pylint: disable=import-outside-toplevel
+
+    return Config().thread_pool_size()
 
 
 def _register_active_workflow(analysis_id: str, active_workflow: _ActiveWorkflow) -> None:
@@ -141,11 +149,13 @@ def _run_workflow(
 ) -> dict[str, Any]:
     """Run a workflow in a worker thread and expose its saved-context boundary."""
     try:
+        scheduler = get_process_test_scheduler(_thread_pool_size())
         runner = WorkflowRunner(
             event_reporter=reporter,
             cancel_event=active_workflow.cancel_event,
             cancellation_lock=active_workflow.cancellation_lock,
             on_context_created=lambda analysis_id, _directory: _mark_context_created(active_workflow, analysis_id),
+            test_scheduler=scheduler,
         )
         return runner.start(summary_source)
     except Exception as exc:
@@ -189,6 +199,7 @@ def _run_resume(
             cancel_event=active_workflow.cancel_event,
             cancellation_lock=active_workflow.cancellation_lock,
             on_resume_started=_on_resume_started,
+            test_scheduler=get_process_test_scheduler(_thread_pool_size()),
         )
         resume_options: dict[str, str] = {}
         if test_case_id is not None:
@@ -399,6 +410,7 @@ def _cancel_status_response(analysis_id: str) -> dict[str, Any]:
 @mcp.tool()
 async def start(summary_source: str, ctx: Context) -> dict[str, Any]:
     """Start an analysis and return after its initial context is persisted."""
+    get_process_test_scheduler(_thread_pool_size()).note_new_analysis()
     active_workflow = _ActiveWorkflow(threading.Event(), threading.Event(), threading.RLock())
     reporter: WorkflowEventReporter = _MCPWorkflowReporter(
         event_queue=None,
@@ -475,6 +487,7 @@ async def resume(
         )
     if any(not isinstance(source, str) or not source.strip() for source in supplied_sources):
         return _status_error("INVALID_RESUME_INPUT", "Provided test input source must not be empty.")
+    scheduler = get_process_test_scheduler(_thread_pool_size())
     with _ACTIVE_WORKFLOWS_LOCK:
         current_status = _analysis_status_response(analysis_id)
         if not current_status.get("ok"):
@@ -485,7 +498,6 @@ async def resume(
                 "resumed": False,
                 "message": "Analysis cannot be resumed while its status is IN_PROGRESS.",
             }
-
         existing_workflow = _ACTIVE_WORKFLOWS.get(analysis_id)
         if existing_workflow is not None and not existing_workflow.completed.is_set():
             return {
@@ -493,7 +505,8 @@ async def resume(
                 "resumed": False,
                 "message": "Another workflow operation is already active for this analysis.",
             }
-
+        # Promote incumbent test work only once this resume is accepted.
+        scheduler.note_new_analysis()
         active_workflow = _ActiveWorkflow(threading.Event(), threading.Event(), threading.RLock())
         _ACTIVE_WORKFLOWS[analysis_id] = active_workflow
 
@@ -598,6 +611,8 @@ def cancel(analysis_id: str) -> dict[str, Any]:
                 "message": f"Analysis cannot be cancelled in status {status_value}.",
             }
         active_workflow.cancel_event.set()
+    scheduler = get_process_test_scheduler(_thread_pool_size())
+    scheduler.cancel_analysis(analysis_id)
     active_workflow.completed.wait()
     final_status = _analysis_status_response(analysis_id)
     if not final_status.get("ok"):

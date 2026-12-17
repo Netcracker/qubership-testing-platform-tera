@@ -11,9 +11,11 @@ import re
 import threading
 import time
 import uuid
+from copy import deepcopy
+from concurrent.futures import CancelledError, Future
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any, Protocol
@@ -27,6 +29,7 @@ from src.agents.llm_client import LLMClient
 from src.agents.report_renderer import render_analysis_report
 from src.config.config import Config
 from src.core.source_ingestion import SummaryIngestionError, SummarySourceIngestor
+from src.core.test_scheduler import PriorityTestScheduler, get_process_test_scheduler
 from src.core.workflow_events import (
     ConsoleReporter,
     WorkflowEvent,
@@ -213,7 +216,9 @@ def _trace_workflow_method(method: Callable[..., Any]) -> Callable[..., Any]:
                 ("_active_phase_name", "phase"),
                 ("_active_test_case_id", "testCaseId"),
             ):
-                context_value = getattr(instance, attribute, None)
+                thread_context = getattr(instance, "_thread_context", None)
+                thread_name = "phase_name" if attribute == "_active_phase_name" else "test_case_id"
+                context_value = getattr(thread_context, thread_name, None) or getattr(instance, attribute, None)
                 if context_value is not None:
                     workflow_context[label] = context_value
         trace_logger.debug(
@@ -397,7 +402,7 @@ class LLMStageClient(Protocol):
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _sha256(content: bytes) -> str:
@@ -477,22 +482,26 @@ class WorkflowRunner:
         on_context_created: Callable[[str, Path], None] | None = None,
         on_resume_started: Callable[[str, str, str | None], None] | None = None,
         event_reporter: (WorkflowEventReporter | Callable[[WorkflowEvent], None] | None) = None,
+        test_scheduler: PriorityTestScheduler | None = None,
     ) -> None:
         self.project_root = Path(project_root or _PROJECT_ROOT).expanduser().resolve()
         self.analysis_root = Path(analysis_root or self.project_root / "analysis").expanduser().resolve()
         self.ingestor = ingestor or SummarySourceIngestor(analysis_root=self.analysis_root)
         self.continue_if_test_description_not_found = False
+        self.thread_pool_size = 1
         config_path = self.project_root / "config" / "config.yaml"
         if input_resolver is None or config_path.is_file():
             try:
                 config = Config(config_path)
                 self.continue_if_test_description_not_found = config.continue_if_test_description_not_found()
+                self.thread_pool_size = config.thread_pool_size()
                 if input_resolver is None:
                     input_resolver = AllureGitLabTestInputResolver(config)
             except (OSError, ValueError, yaml.YAMLError, TestInputResolutionError) as exc:
                 raise WorkflowError(f"Cannot configure test input resolver: {exc}") from exc
         self.input_resolver = input_resolver
         self.llm_client = llm_client
+        self._llm_client_lock = threading.Lock()
         self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
         self.cancellation_lock = cancellation_lock if cancellation_lock is not None else threading.RLock()
         self.on_analysis_id = on_analysis_id
@@ -501,6 +510,9 @@ class WorkflowRunner:
         self.event_reporter = event_reporter if event_reporter is not None else ConsoleReporter()
         self._active_phase_name: str | None = None
         self._active_test_case_id: str | None = None
+        self._thread_context = threading.local()
+        self._state_lock = threading.RLock()
+        self._test_scheduler = test_scheduler or get_process_test_scheduler(self.thread_pool_size)
         self._registry = _load_schema_registry()
 
     def start(self, summary_source: str) -> dict[str, Any]:
@@ -735,7 +747,8 @@ class WorkflowRunner:
             self._raise_if_cancel_requested()
             if self.on_analysis_id is not None:
                 self.on_analysis_id(analysis_id)
-            self._write_state(store, state)
+            with self._state_lock:
+                self._write_state(store, state)
         if self.on_resume_started is not None:
             self.on_resume_started(
                 analysis_id,
@@ -818,28 +831,25 @@ class WorkflowRunner:
             raise WorkflowError("Saved run context is invalid.")
         expected = {
             "CLOUD_ENABLE": self._cloud_enabled(),
-            "configHash": self._file_hash(self.project_root / "config" / "config.yaml"),
+            "configHash": self._resume_config_hash(self.project_root / "config" / "config.yaml"),
             "opencodeHash": self._file_hash(self.project_root / "opencode.json"),
             "schemaVersion": "1.0",
         }
         saved_config_hash = run_context.get("configHash")
         current_config_hash = expected["configHash"]
-        legacy_config_hash = None
         current_config_path = self.project_root / "config" / "config.yaml"
-        if current_config_path.is_file():
-            try:
-                config_content = current_config_path.read_bytes()
-                for newline in (b"\r\n", b"\n"):
-                    config_content = config_content.replace(
-                        b"workflow:" + newline + b"  continue_if_test_description_not_found: false" + newline,
-                        b"",
-                    )
-                legacy_config_hash = _sha256(config_content)
-            except OSError:
-                legacy_config_hash = None
         accepted_config_hashes = {current_config_hash}
-        if not self.continue_if_test_description_not_found and legacy_config_hash is not None:
-            accepted_config_hashes.add(legacy_config_hash)
+        accepted_config_hashes.add(self._file_hash(current_config_path))
+        try:
+            legacy_config_content = current_config_path.read_bytes()
+        except OSError:
+            legacy_config_content = b""
+        legacy_config_content = re.sub(
+            rb"(?m)^workflow:\r?\n  continue_if_test_description_not_found: false\r?\n",
+            b"",
+            legacy_config_content,
+        )
+        accepted_config_hashes.add(_sha256(legacy_config_content))
         if (
             run_context.get("CLOUD_ENABLE") != expected["CLOUD_ENABLE"]
             or saved_config_hash not in accepted_config_hashes
@@ -1195,20 +1205,11 @@ class WorkflowRunner:
                 if row.get("mandatory") is True and row.get("matchStatus") in {"MISMATCH", "PARTIAL_MATCH"}
             ]
             mismatch_reason = "; ".join(
-                str(row.get("reasoning", "")).strip()
-                for row in mismatches
-                if row.get("reasoning")
+                str(row.get("reasoning", "")).strip() for row in mismatches if row.get("reasoning")
             )
-            reason = str(
-                mismatch_reason
-                or "Mandatory TestDescription requirements do not match the TestCase."
-            )
+            reason = str(mismatch_reason or "Mandatory TestDescription requirements do not match the TestCase.")
             evidence = self._unique_evidence(
-                [
-                    reference
-                    for row in mismatches
-                    for reference in row.get("evidenceRefs", [])
-                ]
+                [reference for row in mismatches for reference in row.get("evidenceRefs", [])]
                 + list(step_by_type["VALIDATE_TEST_CASE"].get("evidenceRefs", []))
             )
             task_specs.append(
@@ -1394,7 +1395,10 @@ class WorkflowRunner:
     ) -> None:
         """Publish best-effort progress without coupling it to workflow success."""
         if phase is not None:
-            self._active_phase_name = phase
+            if getattr(self._thread_context, "test_case_id", None) is None:
+                self._active_phase_name = phase
+            else:
+                self._thread_context.phase_name = phase
         event = WorkflowEvent(
             event_type=event_type,
             message=message,
@@ -1535,7 +1539,7 @@ class WorkflowRunner:
                     analysis_id=analysis_id,
                     next_step="TEST_RUN / TEST_CASE / DESCRIPTION",
                 )
-                repository_preparer(analysis_directory, summary)
+                repository_preparer(analysis_directory, summary)  # pylint: disable=not-callable
                 self._emit_event(
                     WorkflowEventType.PHASE_COMPLETED,
                     "Репозиторий подготовлен для поиска входных файлов.",
@@ -1546,180 +1550,85 @@ class WorkflowRunner:
                 )
             self._emit_event(
                 WorkflowEventType.PHASE_STARTED,
-                "Начата последовательная обработка очереди тестов.",
+                "Начата обработка очереди тестов с ограниченным числом параллельных задач.",
                 phase="PROCESS_TESTS",
                 analysis_id=analysis_id,
                 result_summary=f"Тестов в очереди: {len(tests)}",
                 next_step="Первый тест" if tests else "PUBLISH",
             )
+            futures: list[Future[None]] = []
             for index, test in enumerate(tests):
-                self._raise_if_cancel_requested()
-                self._active_phase_name = "PROCESS_TESTS"
-                self._active_test_case_id = str(test["testCaseId"])
-                test_state = state["tests"][index]
-                all_test_steps_committed = all(step["stepCommitted"] for step in test_state["workflow"]["steps"])
-                if all_test_steps_committed:
-                    test["committedResult"] = self._committed_test_result(test_state)
-                    self._ensure_test_tasks(
-                        store=store,
-                        state=state,
-                        test_state=test_state,
-                        execution_id=execution_id,
-                    )
-                    test_state["analysisStatus"] = "COMPLETED"
-                    test_state["workflow"]["planStatus"] = "COMPLETED"
-                    test_state["workflow"]["updatedAt"] = _utc_now()
-                    test_state["error"] = None
-                    self._active_test_case_id = None
-                    continue
+                test_state = state_tests_by_id[test["testCaseId"]]
                 if selected_test_case_id is not None and test["testCaseId"] != selected_test_case_id:
-                    self._active_test_case_id = None
                     continue
-
-                state["queue"]["currentIndex"] = index
-                state["progress"]["currentTestId"] = test["testCaseId"]
-                state["status"] = "IN_PROGRESS"
-                test_state["analysisStatus"] = "IN_PROGRESS"
-                state["orchestration"]["steps"][1]["stepStatus"] = "IN_PROGRESS"
-                state["orchestration"]["steps"][1]["startedAt"] = (
-                    state["orchestration"]["steps"][1]["startedAt"] or _utc_now()
-                )
-                state["orchestration"]["steps"][1]["completedAt"] = None
-                state["orchestration"]["steps"][1]["error"] = None
-                test_state["error"] = None
-                test_state["workflow"]["planStatus"] = "ACTIVE"
-                with self.cancellation_lock:
-                    self._raise_if_cancel_requested()
-                    self._set_checkpoint(state, test["testCaseId"], None, now=_utc_now())
-                    self._write_state(store, state)
-                self._emit_event(
-                    WorkflowEventType.TEST_STARTED,
-                    test["testName"],
-                    analysis_id=analysis_id,
-                    test_case_id=test["testCaseId"],
-                    test_index=index + 1,
-                    test_total=len(tests),
-                    next_step="PREPARE",
-                )
-                self._emit_event(
-                    WorkflowEventType.PHASE_STARTED,
-                    "Начата подготовка входов теста.",
-                    phase="PREPARE",
-                    analysis_id=analysis_id,
-                    test_case_id=test["testCaseId"],
-                    next_step="TEST_RUN",
-                )
-
-                try:
-                    inputs = self._prepare_test_inputs(
-                        store=store,
-                        state=state,
-                        summary=summary,
-                        test=test,
-                        test_state=test_state,
-                        provided_sources=test.get("providedInputSources", {}),
-                    )
-                except (_TestCaseProcessingError, TestInputResolutionError) as exc:
-                    self._record_test_case_error(store, state, test, test_state, exc)
-                    self._active_test_case_id = None
-                    continue
-                self._raise_if_cancel_requested()
-                if inputs["missing"]:
-                    _LOGGER.warning("Analysis paused because required test inputs are unavailable.")
-                    self._wait_for_data(
-                        store=store,
-                        state=state,
-                        test_state=test_state,
-                        test=test,
-                        step=inputs["waitingStep"],
-                        missing=inputs["missing"],
-                    )
-                    self._active_phase_name = inputs["waitingStep"]["stepType"]
-                    self._emit_event(
-                        WorkflowEventType.ANALYSIS_WAITING_FOR_DATA,
-                        "Ожидаются обязательные входные данные: "
-                        + ", ".join(item["item"] for item in inputs["missing"]),
-                        phase=inputs["waitingStep"]["stepType"],
-                        analysis_id=analysis_id,
-                        test_case_id=test["testCaseId"],
-                        next_step="Предоставить недостающие данные",
-                    )
-                    self._active_test_case_id = None
-                    continue
-
-                state["orchestration"]["steps"][1]["inputRefs"] = list(
-                    dict.fromkeys(
-                        [
-                            *state["orchestration"]["steps"][1]["inputRefs"],
-                            *(
-                                step["resultRef"]
-                                for step in test_state["workflow"]["steps"][: len(_INPUT_PHASES)]
-                                if isinstance(step.get("resultRef"), str)
-                            ),
-                            *(
-                                ref
-                                for value in test_state["inputs"].values()
-                                for ref in (value if isinstance(value, list) else [value])
-                                if isinstance(ref, str)
-                            ),
-                        ]
-                    )
-                )
-                try:
-                    committed = self._execute_test(
-                        store=store,
-                        state=state,
-                        test=test,
-                        test_state=test_state,
-                        inputs=inputs["contents"],
-                    )
-                except _TestCaseProcessingError as exc:
-                    self._record_test_case_error(store, state, test, test_state, exc)
-                    self._active_test_case_id = None
-                    continue
-                with self.cancellation_lock:
-                    self._raise_if_cancel_requested()
-                    test["committedResult"] = committed
-                    self._ensure_test_tasks(
-                        store=store,
-                        state=state,
-                        test_state=test_state,
-                        execution_id=execution_id,
-                    )
+                if all(step["stepCommitted"] for step in test_state["workflow"]["steps"]):
+                    test["committedResult"] = self._committed_test_result(test_state)
                     test_state["analysisStatus"] = "COMPLETED"
                     test_state["workflow"]["planStatus"] = "COMPLETED"
-                    test_state["workflow"]["updatedAt"] = _utc_now()
-                    previous_completed_tests = state["progress"]["completedTests"]
-                    state["progress"]["completedTests"] = sum(
-                        all(step.get("stepCommitted") for step in case["workflow"]["steps"]) for case in state["tests"]
+                    continue
+                task_state = deepcopy(state)
+                task_test_state = next(item for item in task_state["tests"] if item["testCaseId"] == test["testCaseId"])
+                task_test = deepcopy(test)
+
+                def test_job(
+                    index: int = index,
+                    task: dict[str, Any] = task_test,
+                    local_state: dict[str, Any] = task_state,
+                    local_test_state: dict[str, Any] = task_test_state,
+                ) -> None:
+                    self._process_test_job(
+                        store=store,
+                        state=local_state,
+                        test=task,
+                        test_state=local_test_state,
+                        summary=summary,
+                        test_index=index,
+                        test_total=len(tests),
                     )
-                    previous_checkpoint = json.loads(json.dumps(state["checkpoint"]))
-                    previous_progress = json.loads(json.dumps(state["progress"]))
-                    self._set_checkpoint(
-                        state,
-                        test["testCaseId"],
-                        test_state["workflow"]["steps"][-1]["stepId"],
-                        now=_utc_now(),
+
+                futures.append(
+                    self._test_scheduler.submit(
+                        analysis_id,
+                        test_job,
                     )
-                    try:
-                        self._write_state(store, state)
-                    except Exception:
-                        state["checkpoint"] = previous_checkpoint
-                        state["progress"] = previous_progress
-                        test_state["analysisStatus"] = "IN_PROGRESS"
-                        test_state["workflow"]["planStatus"] = "ACTIVE"
-                        state["progress"]["completedTests"] = previous_completed_tests
-                        raise
-                self._emit_event(
-                    WorkflowEventType.TEST_COMPLETED,
-                    "Анализ теста завершён.",
-                    analysis_id=analysis_id,
-                    test_case_id=test["testCaseId"],
-                    test_index=index + 1,
-                    test_total=len(tests),
-                    next_step=("Следующий тест" if index + 1 < len(tests) else "PUBLISH"),
                 )
-                self._active_test_case_id = None
+
+            job_errors: list[BaseException] = []
+            for future in futures:
+                try:
+                    future.result()
+                except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                    # Wait for every submitted job before leaving the barrier.
+                    job_errors.append(exc)
+            if futures and not any(isinstance(error, CancelledError) for error in job_errors):
+                try:
+                    persisted_state = json.loads(store.read_bytes("analysis-context.json"))
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise WorkflowError("Cannot reload analysis state after parallel test processing.") from exc
+                state.clear()
+                state.update(persisted_state)
+                state_tests_by_id = {item["testCaseId"]: item for item in state["tests"]}
+            if any(isinstance(error, (_CancellationRequested, CancelledError)) for error in job_errors):
+                raise _CancellationRequested
+            if job_errors:
+                raise job_errors[0]
+            for index, test in enumerate(tests):
+                test_state = state_tests_by_id[test["testCaseId"]]
+                if all(step.get("stepCommitted") for step in test_state["workflow"]["steps"]):
+                    test["committedResult"] = self._committed_test_result(test_state)
+                    with self._state_lock:
+                        self._ensure_test_tasks(
+                            store=store,
+                            state=state,
+                            test_state=test_state,
+                            execution_id=execution_id,
+                        )
+                else:
+                    test["committedResult"] = (
+                        None
+                        if all(step.get("stepStatus") == "PENDING" for step in test_state["workflow"]["steps"])
+                        else self._incomplete_test_result(test, test_state)
+                    )
 
             unfinished_tests = [
                 test_state
@@ -1963,11 +1872,11 @@ class WorkflowRunner:
             )
             if callable(repository_cleanup) and remote_summary and not pending_input_steps:
                 try:
-                    repository_cleanup(analysis_directory)
-                except Exception as exc:  # cleanup must not invalidate a committed REPORT
+                    repository_cleanup(analysis_directory)  # pylint: disable=not-callable
+                except (OSError, ValueError, TestInputResolutionError) as cleanup_error:
                     _LOGGER.warning(
                         "Cannot remove analysis clone after REPORT (%s).",
-                        type(exc).__name__,
+                        type(cleanup_error).__name__,
                     )
             _LOGGER.info("Analysis workflow completed.")
             if target_status == "COMPLETED":
@@ -2034,6 +1943,13 @@ class WorkflowRunner:
         exc: Exception,
     ) -> None:
         """Persist a recoverable per-test failure without stopping the queue."""
+        with self._state_lock:
+            persisted_state = json.loads(store.read_bytes("analysis-context.json"))
+            persisted_test = next(
+                item for item in persisted_state["tests"] if item["testCaseId"] == test_state["testCaseId"]
+            )
+            test_state.clear()
+            test_state.update(persisted_test)
         now = _utc_now()
         current_step_id = test_state["progress"].get("currentStepId")
         step = next(
@@ -2063,34 +1979,39 @@ class WorkflowRunner:
         state["progress"]["completedTests"] = sum(
             all(item.get("stepCommitted") for item in case["workflow"]["steps"]) for case in state["tests"]
         )
-        unfinished_orders = [
-            int(case["executionOrder"]) - 1
-            for case in state["tests"]
-            if not all(item.get("stepCommitted") for item in case["workflow"]["steps"])
-        ]
-        state["queue"]["currentIndex"] = min(unfinished_orders, default=len(state["queue"]["order"]))
         self._set_checkpoint(state, None, None, now=now)
-        first_unfinished_test = min(
-            (
-                case
-                for case in state["tests"]
-                if not all(item.get("stepCommitted") for item in case["workflow"]["steps"])
-            ),
-            key=lambda case: case["executionOrder"],
-        )
-        state["resume"] = {
-            "allowed": True,
-            "reason": "One or more test cases have an uncommitted step.",
-            "resumeFromTestCaseId": first_unfinished_test["testCaseId"],
-            "resumeFromStepId": next(
-                item["stepId"] for item in first_unfinished_test["workflow"]["steps"] if not item.get("stepCommitted")
-            ),
-            "lastResumeAt": state["resume"].get("lastResumeAt"),
-            "invalidatedSteps": [],
-        }
         state["orchestration"]["steps"][1]["stepStatus"] = "IN_PROGRESS"
         state["orchestration"]["steps"][1]["error"] = None
-        self._write_state(store, state)
+        with self._state_lock:
+            latest = json.loads(store.read_bytes("analysis-context.json"))
+            latest_test = next(item for item in latest["tests"] if item["testCaseId"] == test_state["testCaseId"])
+            latest_test.clear()
+            latest_test.update(deepcopy(test_state))
+            latest["progress"]["completedTests"] = sum(
+                all(item.get("stepCommitted") for item in case["workflow"]["steps"]) for case in latest["tests"]
+            )
+            unfinished = [
+                case
+                for case in latest["tests"]
+                if not all(item.get("stepCommitted") for item in case["workflow"]["steps"])
+            ]
+            latest["queue"]["currentIndex"] = min(
+                (case["executionOrder"] - 1 for case in unfinished),
+                default=len(latest["queue"]["order"]),
+            )
+            if unfinished:
+                first_unfinished = min(unfinished, key=lambda case: case["executionOrder"])
+                latest["resume"] = {
+                    "allowed": True,
+                    "reason": "One or more test cases have an uncommitted step.",
+                    "resumeFromTestCaseId": first_unfinished["testCaseId"],
+                    "resumeFromStepId": next(
+                        item["stepId"] for item in first_unfinished["workflow"]["steps"] if not item["stepCommitted"]
+                    ),
+                    "lastResumeAt": latest["resume"].get("lastResumeAt"),
+                    "invalidatedSteps": [],
+                }
+            self._write_state_unlocked(store, latest)
         self._emit_event(
             WorkflowEventType.PHASE_FAILED,
             f"Ошибка обработки тест-кейса {test['testCaseId']}; очередь продолжается.",
@@ -2222,10 +2143,10 @@ class WorkflowRunner:
             if isinstance(value, str) and value.strip():
                 text = value.strip().removesuffix(" UTC").replace(" ", "T", 1)
                 try:
-                    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                    parsed = datetime.fromisoformat(text)
                     if parsed.tzinfo is None:
-                        parsed = parsed.replace(tzinfo=timezone.utc)
-                    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                        parsed = parsed.replace(tzinfo=UTC)
+                    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
                 except ValueError:
                     pass
         return _utc_now()
@@ -2352,7 +2273,7 @@ class WorkflowRunner:
                 dependencies=["step-publish"],
             ),
         ]
-        config_hash = self._file_hash(self.project_root / "config" / "config.yaml")
+        config_hash = self._resume_config_hash(self.project_root / "config" / "config.yaml")
         opencode_hash = self._file_hash(self.project_root / "opencode.json")
         cloud_enabled = self._cloud_enabled()
         state: dict[str, Any] = {
@@ -2500,8 +2421,11 @@ class WorkflowRunner:
         """Получает, сохраняет и регистрирует входные файлы теста."""
         contents: dict[str, Any] = {}
         manifest_ref = str(state["inputs"]["manifestRef"])
-        manifest_path = store.analysis_directory / manifest_ref
-        manifest = json.loads(store.read_bytes(manifest_ref))
+        try:
+            manifest = json.loads(store.read_bytes(manifest_ref))
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise WorkflowError("Cannot load the input manifest while preparing a test.") from exc
+        manifest_sources_to_add: list[dict[str, Any]] = []
         used_refs: list[str] = []
         test_key = self._safe_test_key(test["testCaseId"])
         input_record = state["inputs"]["tests"][test["testCaseId"]]
@@ -2542,7 +2466,7 @@ class WorkflowRunner:
                 previous_step = step
                 continue
 
-            self._active_phase_name = phase
+            self._thread_context.phase_name = phase
             self._emit_event(
                 WorkflowEventType.PHASE_STARTED,
                 {
@@ -2679,7 +2603,7 @@ class WorkflowRunner:
             snapshot_content = store.read_bytes(ref)
             resolved_inputs[input_name] = InputFile(source_file.source_locator, snapshot_content)
             digest = _sha256(source_file.content)
-            manifest["sources"].append(
+            manifest_sources_to_add.append(
                 {
                     "sourceKind": source_kinds[phase],
                     "sourceLocator": source_file.source_locator,
@@ -2740,7 +2664,7 @@ class WorkflowRunner:
                     )
                     store.write_bytes(dependency_ref, dependency.content)
                     dependency_hash = _sha256(dependency.content)
-                    manifest["sources"].append(
+                    manifest_sources_to_add.append(
                         {
                             "sourceKind": "TEST_CASE_DEPENDENCY",
                             "sourceLocator": dependency.source_locator,
@@ -2805,13 +2729,10 @@ class WorkflowRunner:
             elif phase == "DESCRIPTION":
                 test_state["testDescriptionPath"] = source_file.source_locator
 
-            _validate_schema(manifest, "input-manifest.schema.json", self._registry)
             if previous_step is not None:
                 step["dependencies"] = [previous_step["stepId"]]
             step["inputRefs"] = list(dict.fromkeys([*step["inputRefs"], *used_refs]))
-            step["output"] = (
-                test_case_step_output if phase == "TEST_CASE" else {"inputRefs": list(used_refs)}
-            )
+            step["output"] = test_case_step_output if phase == "TEST_CASE" else {"inputRefs": list(used_refs)}
             step["stepStatus"] = "COMPLETED"
             step["completedAt"] = _utc_now()
             step["resultRef"] = f"steps/{step['stepId']}.json"
@@ -2838,19 +2759,21 @@ class WorkflowRunner:
                     ]
                 )
             )
-            old_manifest = store.read_bytes(manifest_ref) if manifest_path.exists() else None
-            old_step = (
-                store.read_bytes(step["resultRef"]) if (store.analysis_directory / step["resultRef"]).exists() else None
-            )
-            with self.cancellation_lock:
+            with self.cancellation_lock, self._state_lock:
                 if self.cancel_event.is_set():
-                    state.clear()
-                    state.update(json.loads(store.read_bytes("analysis-context.json")))
-                    if old_manifest is not None:
-                        store.write_bytes(manifest_ref, old_manifest)
-                    if old_step is not None:
-                        store.write_bytes(step["resultRef"], old_step)
                     raise _CancellationRequested
+                try:
+                    manifest = json.loads(store.read_bytes(manifest_ref))
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise WorkflowError("Cannot reload the shared input manifest.") from exc
+                manifest_sources = manifest.get("sources")
+                if not isinstance(manifest_sources, list):
+                    raise WorkflowError("The shared input manifest has no sources list.")
+                known_refs = {source.get("snapshotRef") for source in manifest_sources if isinstance(source, Mapping)}
+                manifest_sources.extend(
+                    source for source in manifest_sources_to_add if source["snapshotRef"] not in known_refs
+                )
+                _validate_schema(manifest, "input-manifest.schema.json", self._registry)
                 store.write_json(manifest_ref, manifest)
                 step["stepCommitted"] = True
                 store.write_json(step["resultRef"], step)
@@ -2880,6 +2803,163 @@ class WorkflowRunner:
             previous_step = step
 
         return {"missing": [], "waitingStep": None, "contents": contents}
+
+    def _process_test_job(
+        self,
+        *,
+        store: LocalAnalysisStore,
+        state: dict[str, Any],
+        test: dict[str, Any],
+        test_state: dict[str, Any],
+        summary: Mapping[str, Any],
+        test_index: int,
+        test_total: int,
+    ) -> None:
+        """Prepare and analyze one test, committing only its own checkpoint data."""
+        test_case_id = str(test["testCaseId"])
+        self._thread_context.test_case_id = test_case_id
+        self._thread_context.phase_name = "PROCESS_TESTS"
+        try:
+            self._raise_if_cancel_requested()
+            state["queue"]["currentIndex"] = min(state["queue"]["currentIndex"], test_index)
+            state["status"] = "IN_PROGRESS"
+            test_state["analysisStatus"] = "IN_PROGRESS"
+            test_state["error"] = None
+            test_state["workflow"]["planStatus"] = "ACTIVE"
+            state["orchestration"]["steps"][1]["stepStatus"] = "IN_PROGRESS"
+            state["orchestration"]["steps"][1]["startedAt"] = (
+                state["orchestration"]["steps"][1]["startedAt"] or _utc_now()
+            )
+            state["orchestration"]["steps"][1]["completedAt"] = None
+            with self.cancellation_lock, self._state_lock:
+                self._raise_if_cancel_requested()
+                try:
+                    persisted = json.loads(store.read_bytes("analysis-context.json"))
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise WorkflowError("Cannot read shared analysis state before starting a test.") from exc
+                latest_test = next(
+                    (item for item in persisted["tests"] if item["testCaseId"] == test_case_id),
+                    None,
+                )
+                if latest_test is None:
+                    raise WorkflowError(f"Cannot find test state for '{test_case_id}'.")
+                state.clear()
+                state.update(persisted)
+                state_test = next(item for item in state["tests"] if item["testCaseId"] == test_case_id)
+                test_state = state_test
+                state_test["analysisStatus"] = "IN_PROGRESS"
+                state_test["error"] = None
+                state_test["workflow"]["planStatus"] = "ACTIVE"
+                state["status"] = "IN_PROGRESS"
+                state["progress"]["currentTestId"] = test_case_id
+                state["progress"]["currentStepId"] = state_test["progress"].get("currentStepId")
+                state["queue"]["currentIndex"] = min(state["queue"]["currentIndex"], test_index)
+                self._set_checkpoint(state, test_case_id, state_test["progress"].get("currentStepId"), now=_utc_now())
+                self._write_state(store, state)
+            self._emit_event(
+                WorkflowEventType.TEST_STARTED,
+                str(test["testName"]),
+                analysis_id=str(state["identity"]["analysisId"]),
+                test_case_id=test_case_id,
+                test_index=test_index + 1,
+                test_total=test_total,
+                next_step="PREPARE",
+            )
+            self._emit_event(
+                WorkflowEventType.PHASE_STARTED,
+                "Начата подготовка входов теста.",
+                phase="PREPARE",
+                analysis_id=str(state["identity"]["analysisId"]),
+                test_case_id=test_case_id,
+                next_step="TEST_RUN",
+            )
+
+            try:
+                inputs = self._prepare_test_inputs(
+                    store=store,
+                    state=state,
+                    summary=summary,
+                    test=test,
+                    test_state=test_state,
+                    provided_sources=test.get("providedInputSources", {}),
+                )
+            except (_TestCaseProcessingError, TestInputResolutionError) as exc:
+                self._record_test_case_error(store, state, test, test_state, exc)
+                self._thread_context.phase_name = str(test_state["workflow"]["steps"][-1]["stepType"])
+                return
+            self._raise_if_cancel_requested()
+            if inputs["missing"]:
+                _LOGGER.warning("Analysis paused because required test inputs are unavailable.")
+                self._wait_for_data(
+                    store=store,
+                    state=state,
+                    test_state=test_state,
+                    test=test,
+                    step=inputs["waitingStep"],
+                    missing=inputs["missing"],
+                )
+                missing_step = inputs["waitingStep"]
+                self._thread_context.phase_name = str(missing_step["stepType"])
+                self._emit_event(
+                    WorkflowEventType.ANALYSIS_WAITING_FOR_DATA,
+                    "Ожидаются обязательные входные данные: " + ", ".join(item["item"] for item in inputs["missing"]),
+                    phase=missing_step["stepType"],
+                    analysis_id=str(state["identity"]["analysisId"]),
+                    test_case_id=test_case_id,
+                    next_step="Предоставить недостающие данные",
+                )
+                return
+
+            state["orchestration"]["steps"][1]["inputRefs"] = list(
+                dict.fromkeys(
+                    [
+                        *state["orchestration"]["steps"][1]["inputRefs"],
+                        *(
+                            step["resultRef"]
+                            for step in test_state["workflow"]["steps"][: len(_INPUT_PHASES)]
+                            if isinstance(step.get("resultRef"), str)
+                        ),
+                        *(
+                            ref
+                            for value in test_state["inputs"].values()
+                            for ref in (value if isinstance(value, list) else [value])
+                            if isinstance(ref, str)
+                        ),
+                    ]
+                )
+            )
+            try:
+                committed = self._execute_test(
+                    store=store,
+                    state=state,
+                    test=test,
+                    test_state=test_state,
+                    inputs=inputs["contents"],
+                )
+            except _TestCaseProcessingError as exc:
+                self._record_test_case_error(store, state, test, test_state, exc)
+                self._thread_context.phase_name = str(test_state["workflow"]["steps"][-1]["stepType"])
+                return
+
+            with self.cancellation_lock:
+                self._raise_if_cancel_requested()
+                test["committedResult"] = committed
+                test_state["analysisStatus"] = "COMPLETED"
+                test_state["workflow"]["planStatus"] = "COMPLETED"
+                test_state["workflow"]["updatedAt"] = _utc_now()
+                self._write_state(store, state)
+            self._emit_event(
+                WorkflowEventType.TEST_COMPLETED,
+                "Анализ теста завершён.",
+                analysis_id=str(state["identity"]["analysisId"]),
+                test_case_id=test_case_id,
+                test_index=test_index + 1,
+                test_total=test_total,
+                next_step="PUBLISH" if test_index + 1 == test_total else "Следующий тест",
+            )
+        finally:
+            self._thread_context.test_case_id = None
+            self._thread_context.phase_name = None
 
     def _commit_skipped_test_step(
         self,
@@ -2928,7 +3008,7 @@ class WorkflowRunner:
             checkpoint_step_id = None
         self._set_checkpoint(state, str(test["testCaseId"]), checkpoint_step_id, now=now)
         state["checkpoint"]["lastCompletedStepId"] = step["stepId"]
-        with self.cancellation_lock:
+        with self.cancellation_lock, self._state_lock:
             self._raise_if_cancel_requested()
             store.write_json(step["resultRef"], step)
             state["artifacts"].append(
@@ -2981,7 +3061,7 @@ class WorkflowRunner:
         missing: list[dict[str, Any]],
     ) -> None:
         """Сохраняет состояние ожидания отсутствующих входов теста."""
-        with self.cancellation_lock:
+        with self.cancellation_lock, self._state_lock:
             self._raise_if_cancel_requested()
             self._set_waiting_for_data_state(
                 store=store,
@@ -3077,7 +3157,7 @@ class WorkflowRunner:
 
             description_step = test_state["workflow"]["steps"][_INPUT_PHASES.index("DESCRIPTION")]
             if stage == "VALIDATE_TEST_CASE" and description_step.get("stepStatus") == "SKIPPED":
-                self._active_phase_name = stage
+                self._thread_context.phase_name = stage
                 self._skip_test_case_validation(
                     store=store,
                     state=state,
@@ -3100,7 +3180,7 @@ class WorkflowRunner:
                 )
                 continue
 
-            self._active_phase_name = stage
+            self._thread_context.phase_name = stage
             self._emit_event(
                 WorkflowEventType.PHASE_STARTED,
                 "Начата фаза анализа.",
@@ -3128,7 +3208,9 @@ class WorkflowRunner:
             test_state["progress"]["currentStepId"] = step["stepId"]
             state["progress"]["currentStepId"] = step["stepId"]
             self._set_checkpoint(state, test["testCaseId"], step["stepId"], now=_utc_now())
-            self._write_state(store, state)
+            with self.cancellation_lock, self._state_lock:
+                self._raise_if_cancel_requested()
+                self._write_state(store, state)
 
             context = self._stage_context(
                 stage=stage,
@@ -3195,7 +3277,7 @@ class WorkflowRunner:
             except Exception as exc:  # response parsing/validation failures belong to this test
                 raise _TestCaseProcessingError(f"Invalid {stage} response.") from exc
             self._raise_if_cancel_requested()
-            with self.cancellation_lock:
+            with self.cancellation_lock, self._state_lock:
                 self._raise_if_cancel_requested()
                 outputs[stage] = step_output
                 evidence_by_stage[stage] = response.get("evidenceRefs", [])
@@ -3334,10 +3416,12 @@ class WorkflowRunner:
     ) -> dict[str, Any]:
         """Load a phase prompt, call the LLM, and validate its typed response."""
         if self.llm_client is None:
-            try:
-                self.llm_client = LLMClient()
-            except Exception as exc:
-                raise WorkflowError(f"Cannot initialize LLM client: {exc}") from exc
+            with self._llm_client_lock:
+                if self.llm_client is None:
+                    try:
+                        self.llm_client = LLMClient()
+                    except Exception as exc:
+                        raise WorkflowError(f"Cannot initialize LLM client: {exc}") from exc
         prompt_file = (
             _PROMPT_FILES_WITHOUT_TEST_DESCRIPTION.get(stage, _PROMPT_FILES[stage])
             if test_description_missing
@@ -3418,7 +3502,7 @@ class WorkflowRunner:
                     "content": content,
                 }
             )
-            known_refs.add(source_ref)
+            known_refs.add(str(source_ref))
 
         test_case_ref = input_refs.get("testCase")
         dependency_refs = input_refs.get("testCaseDependencies", [])
@@ -3447,7 +3531,7 @@ class WorkflowRunner:
                     "content": content,
                 }
             )
-            known_refs.add(source_ref)
+            known_refs.add(str(source_ref))
 
         test_run_content = inputs.get("testRunReport")
         test_run_ref = input_refs.get("testRunReport")
@@ -3469,12 +3553,8 @@ class WorkflowRunner:
         file_refs = [file["source_ref"] for file in files]
         if len(file_refs) != len(set(file_refs)):
             raise WorkflowError("VALIDATE_TEST_CASE files contain duplicate refs.")
-        code_refs = {
-            file["source_ref"] for file in files if file["role"] in {"TEST_CASE", "TEST_CASE_DEPENDENCY"}
-        }
-        dependency_file_refs = {
-            file["source_ref"] for file in files if file["role"] == "TEST_CASE_DEPENDENCY"
-        }
+        code_refs = {file["source_ref"] for file in files if file["role"] in {"TEST_CASE", "TEST_CASE_DEPENDENCY"}}
+        dependency_file_refs = {file["source_ref"] for file in files if file["role"] == "TEST_CASE_DEPENDENCY"}
         if len(dependency_refs) != len(set(dependency_refs)) or set(dependency_refs) != dependency_file_refs:
             raise WorkflowError("VALIDATE_TEST_CASE dependency refs do not match its dependency files.")
 
@@ -3960,6 +4040,33 @@ class WorkflowRunner:
             content = b""
         return _sha256(content)
 
+    @staticmethod
+    def _resume_config_hash(path: Path) -> str:
+        """Hash config while excluding the operational process-wide thread limit."""
+        try:
+            content = path.read_bytes()
+        except OSError:
+            content = b""
+        lines = content.splitlines(keepends=True)
+        normalized: list[bytes] = []
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            if re.match(rb"^workflow:[ \t]*(?:\r?\n)?$", line):
+                section = [line]
+                index += 1
+                while index < len(lines) and (not lines[index].strip() or lines[index][:1] in b" \t#"):
+                    candidate = lines[index]
+                    if not re.match(rb"^[ \t]+thread_pool_size[ \t]*:", candidate):
+                        section.append(candidate)
+                    index += 1
+                if any(item.strip() and not item.lstrip().startswith(b"#") for item in section[1:]):
+                    normalized.extend(section)
+                continue
+            normalized.append(line)
+            index += 1
+        return _sha256(b"".join(normalized))
+
     def _cloud_enabled(self) -> bool:
         """Читает режим хранения CLOUD_ENABLE из конфигурации проекта."""
         path = self.project_root / "config" / "config.yaml"
@@ -3993,6 +4100,91 @@ class WorkflowRunner:
 
     def _write_state(self, store: LocalAnalysisStore, state: dict[str, Any]) -> None:
         """Проверяет схему и сохраняет актуальное состояние анализа."""
+        state["updatedAt"] = _utc_now()
+        state["progress"]["lastUpdatedAt"] = state["updatedAt"]
+        state["orchestration"]["updatedAt"] = state["updatedAt"]
+        _validate_schema(state, "analysis-context.schema.json", self._registry)
+        with self._state_lock:
+            test_case_id = getattr(self._thread_context, "test_case_id", None)
+            if not isinstance(test_case_id, str):
+                store.write_json("analysis-context.json", state)
+                return
+            current_test_state = next(
+                (item for item in state["tests"] if item["testCaseId"] == test_case_id),
+                None,
+            )
+            if current_test_state is not None:
+                state["checkpoint"]["lastCompletedStepId"] = current_test_state["checkpoint"].get("lastCompletedStepId")
+            try:
+                latest = json.loads(store.read_bytes("analysis-context.json"))
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise WorkflowError("Cannot read shared analysis state while saving a test checkpoint.") from exc
+            latest_test = next(
+                (item for item in latest["tests"] if item["testCaseId"] == test_case_id),
+                None,
+            )
+            local_test = next(
+                (item for item in state["tests"] if item["testCaseId"] == test_case_id),
+                None,
+            )
+            if latest_test is None or local_test is None:
+                raise WorkflowError(f"Cannot find test state for '{test_case_id}'.")
+            latest_test.clear()
+            latest_test.update(deepcopy(local_test))
+            latest["inputs"]["tests"][test_case_id] = deepcopy(state["inputs"]["tests"][test_case_id])
+            test_artifacts = [artifact for artifact in state["artifacts"] if artifact.get("testCaseId") == test_case_id]
+            latest["artifacts"] = list(
+                {
+                    artifact["artifactId"]: artifact
+                    for artifact in [
+                        *latest["artifacts"],
+                        *test_artifacts,
+                    ]
+                }.values()
+            )
+            latest["tasks"] = [
+                *[task for task in latest["tasks"] if task.get("testCaseId") != test_case_id],
+                *deepcopy([task for task in state["tasks"] if task.get("testCaseId") == test_case_id]),
+            ]
+            process_step = latest["orchestration"]["steps"][1]
+            process_step["inputRefs"] = list(
+                dict.fromkeys(
+                    [
+                        *process_step["inputRefs"],
+                        *(
+                            step["resultRef"]
+                            for step in local_test["workflow"]["steps"]
+                            if isinstance(step.get("resultRef"), str) and step.get("stepCommitted")
+                        ),
+                    ]
+                )
+            )
+            waiting_test = any(step.get("stepStatus") == "WAITING_FOR_DATA" for step in local_test["workflow"]["steps"])
+            if state["checkpoint"].get("activeTestCaseId") == test_case_id:
+                latest["checkpoint"]["activeTestCaseId"] = test_case_id
+                latest["checkpoint"]["activeStepId"] = state["checkpoint"].get("activeStepId")
+                latest["checkpoint"]["lastCompletedStepId"] = state["checkpoint"].get("lastCompletedStepId")
+                latest["checkpoint"]["checkpointId"] = state["checkpoint"].get("checkpointId")
+                latest["checkpoint"]["createdAt"] = state["checkpoint"].get("createdAt")
+                if all(step.get("stepCommitted") for step in local_test["workflow"]["steps"]) or waiting_test:
+                    latest["checkpoint"]["activeTestCaseId"] = None
+                    latest["checkpoint"]["activeStepId"] = None
+                if not waiting_test and not all(step.get("stepCommitted") for step in local_test["workflow"]["steps"]):
+                    latest["queue"]["currentIndex"] = min(
+                        latest["queue"]["currentIndex"], local_test["executionOrder"] - 1
+                    )
+            latest["progress"]["currentTestId"] = None
+            latest["progress"]["currentStepId"] = None
+            latest["progress"]["completedTests"] = sum(
+                all(step.get("stepCommitted") for step in persisted_test["workflow"]["steps"])
+                for persisted_test in latest["tests"]
+            )
+            latest["status"] = "IN_PROGRESS"
+            self._write_state_unlocked(store, latest)
+            state["artifacts"] = deepcopy(latest["artifacts"])
+
+    def _write_state_unlocked(self, store: LocalAnalysisStore, state: dict[str, Any]) -> None:
+        """Write a validated state while the per-analysis state lock is held."""
         state["updatedAt"] = _utc_now()
         state["progress"]["lastUpdatedAt"] = state["updatedAt"]
         state["orchestration"]["updatedAt"] = state["updatedAt"]

@@ -7,10 +7,11 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -56,9 +57,15 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         self._analysis_directory: Path | None = None
         self._pending_events: list[WorkflowEvent] = []
         self._test_titles: dict[str, str] = {}
+        self._report_lock = threading.RLock()
 
     def report(self, event: WorkflowEvent) -> None:
         """Record an event without allowing bridge failures to affect TERA."""
+        with self._report_lock:
+            self._report_event(event)
+
+    def _report_event(self, event: WorkflowEvent) -> None:
+        """Serialize reporter-local state while persisting this event."""
         if event.analysis_id is not None:
             if self._analysis_id is not None and event.analysis_id != self._analysis_id:
                 _LOGGER.warning("Progress bridge ignored an event for a different analysis.")
@@ -116,12 +123,12 @@ class ProgressBridgeReporter(WorkflowEventReporter):
         event_path = analysis_directory / "workflow-events.jsonl"
         if event_path.is_symlink():
             raise ValueError("Refusing to append workflow events through a symlink.")
-        timestamp = event.occurred_at or datetime.now(timezone.utc)
+        timestamp = event.occurred_at or datetime.now(UTC)
         if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamp = timestamp.replace(tzinfo=UTC)
         record = {
             "eventType": event.event_type.value,
-            "occurredAt": timestamp.astimezone(timezone.utc).isoformat(),
+            "occurredAt": timestamp.astimezone(UTC).isoformat(),
             "message": event.message,
             "phase": event.phase,
             "analysisId": event.analysis_id or self._analysis_id,

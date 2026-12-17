@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
+from threading import RLock
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
@@ -158,6 +159,7 @@ class AllureGitLabTestInputResolver:
             )
         )
         self._repository_tree_cache: dict[str, list[dict[str, Any]]] = {}
+        self._repository_cache_lock = RLock()
         self._clone_directory: Path | None = None
 
     def prepare_repository(self, analysis_directory: Path, summary: Mapping[str, Any]) -> None:
@@ -176,13 +178,10 @@ class AllureGitLabTestInputResolver:
                 raise TestInputResolutionError("Analysis clone path escapes its analysis directory.")
             git_metadata = clone_directory / ".git"
             completion_marker = git_metadata / "tera-clone-complete"
-            if (
-                not git_metadata.is_symlink()
-                and completion_marker.is_file()
-                and not completion_marker.is_symlink()
-            ):
+            if not git_metadata.is_symlink() and completion_marker.is_file() and not completion_marker.is_symlink():
                 self._clone_directory = clone_directory.resolve()
-                self._repository_tree_cache.clear()
+                with self._repository_cache_lock:
+                    self._repository_tree_cache.clear()
                 return
             if (clone_directory / ".git").is_dir():
                 shutil.rmtree(clone_directory)
@@ -195,7 +194,7 @@ class AllureGitLabTestInputResolver:
         clone_url = f"{self.git_url}/{encoded_project_path}.git"
         parsed_git_url = urlsplit(self.git_url)
         auth_scope = f"http.{parsed_git_url.scheme}://{parsed_git_url.netloc}/.extraHeader"
-        credentials = base64.b64encode(f"oauth2:{self.git_token}".encode("utf-8")).decode("ascii")
+        credentials = base64.b64encode(f"oauth2:{self.git_token}".encode()).decode("ascii")
         environment = os.environ.copy()
         for name in tuple(environment):
             if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":
@@ -283,7 +282,8 @@ class AllureGitLabTestInputResolver:
             shutil.rmtree(clone_directory, ignore_errors=True)
             raise TestInputResolutionError("Cannot mark the Git clone as complete.") from exc
         self._clone_directory = clone_directory.resolve()
-        self._repository_tree_cache.clear()
+        with self._repository_cache_lock:
+            self._repository_tree_cache.clear()
 
     def cleanup_repository(self, analysis_directory: Path) -> None:
         """Remove this analysis' clone after REPORT, if it exists."""
@@ -369,9 +369,6 @@ class AllureGitLabTestInputResolver:
         summary: Mapping[str, Any],
     ) -> InputFile | None:
         """Resolve only the TestRun report for one summary entry."""
-        # Repository tree results are useful within this resolution only; do not
-        # reuse stale branch contents across later analyses in the same process.
-        self._repository_tree_cache.clear()
         test_name = test.get("test_name")
         if not isinstance(test_name, str) or not test_name.strip():
             raise TestInputResolutionError("Summary test entry has no non-empty test_name for Allure matching.")
@@ -1254,18 +1251,21 @@ class AllureGitLabTestInputResolver:
         recursive: bool = True,
     ) -> list[dict[str, Any]]:
         cache_key = f"{path}\0{recursive}"
-        if cache_key in self._repository_tree_cache:
-            return self._repository_tree_cache[cache_key]
+        with self._repository_cache_lock:
+            cached_entries = self._repository_tree_cache.get(cache_key)
+        if cached_entries is not None:
+            return cached_entries
         if self._clone_directory is not None:
             directory = self._clone_path(path)
             if directory is None or not directory.is_dir():
                 if missing_ok:
-                    self._repository_tree_cache[cache_key] = []
+                    with self._repository_cache_lock:
+                        self._repository_tree_cache[cache_key] = []
                     return []
                 raise TestInputResolutionError(f"Cloned repository path '{path}' was not found.")
             try:
                 if recursive:
-                    entries = []
+                    entries: list[dict[str, Any]] = []
 
                     def raise_walk_error(error: OSError) -> None:
                         raise error
@@ -1278,9 +1278,7 @@ class AllureGitLabTestInputResolver:
                     ):
                         current_path = Path(current)
                         directories[:] = [
-                            name
-                            for name in directories
-                            if name != ".git" and not (current_path / name).is_symlink()
+                            name for name in directories if name != ".git" and not (current_path / name).is_symlink()
                         ]
                         entries.extend(
                             {
@@ -1310,12 +1308,13 @@ class AllureGitLabTestInputResolver:
                     ]
             except OSError as exc:
                 raise TestInputResolutionError(f"Cannot list cloned repository path '{path}': {exc}") from exc
-            self._repository_tree_cache[cache_key] = entries
+            with self._repository_cache_lock:
+                self._repository_tree_cache[cache_key] = entries
             return entries
         project = quote(self.project_path, safe="")
         endpoint = f"{self.git_url}/api/v4/projects/{project}/repository/tree"
         page = 1
-        entries: list[dict[str, Any]] = []
+        api_entries: list[dict[str, Any]] = []
         while True:
             query = urlencode(
                 {
@@ -1331,7 +1330,8 @@ class AllureGitLabTestInputResolver:
                 content, response_headers = self.http_get(f"{endpoint}?{query}", headers, self.timeout_seconds)
             except _GitLabPathNotFound:
                 if missing_ok:
-                    self._repository_tree_cache[cache_key] = []
+                    with self._repository_cache_lock:
+                        self._repository_tree_cache[cache_key] = []
                     return []
                 raise TestInputResolutionError(f"GitLab repository path '{path}' was not found.") from None
             try:
@@ -1340,11 +1340,12 @@ class AllureGitLabTestInputResolver:
                 raise TestInputResolutionError(f"GitLab repository tree response is not valid JSON: {exc}") from exc
             if not isinstance(page_entries, list) or any(not isinstance(entry, dict) for entry in page_entries):
                 raise TestInputResolutionError("GitLab repository tree response must be an array of objects.")
-            entries.extend(page_entries)
+            api_entries.extend(page_entries)
             next_page = self._header(response_headers, "X-Next-Page")
             if not next_page:
-                self._repository_tree_cache[cache_key] = entries
-                return entries
+                with self._repository_cache_lock:
+                    self._repository_tree_cache[cache_key] = api_entries
+                return api_entries
             try:
                 page = int(next_page)
             except ValueError as exc:

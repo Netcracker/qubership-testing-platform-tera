@@ -7,7 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from src import mcp_server
 
@@ -294,9 +294,11 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
             status = "CANCELLED" if status_reads == 1 else "IN_PROGRESS"
             return {"ok": True, "analysisId": analysis_id, "status": status}
 
+        scheduler = Mock()
         with (
             patch.object(mcp_server, "WorkflowRunner", FakeRunner),
             patch.object(mcp_server, "_analysis_status_response", lookup_status),
+            patch.object(mcp_server, "get_process_test_scheduler", return_value=scheduler),
         ):
             result = await mcp_server.resume("analysis-123", context)  # type: ignore[arg-type]
 
@@ -312,6 +314,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(resume_started.is_set())
         self.assertFalse(workflow_finished.is_set())
+        scheduler.note_new_analysis.assert_called_once_with()
 
     async def test_addressed_resume_passes_selected_test_and_each_input_locator(self) -> None:
         class FakeContext:
@@ -401,6 +404,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(mcp_server, "_analysis_status_response", return_value=current_status),
+            patch.object(mcp_server, "get_process_test_scheduler") as scheduler_factory,
             patch.object(mcp_server, "WorkflowRunner") as workflow_runner,
         ):
             result = await mcp_server.resume("analysis-123", FakeContext())  # type: ignore[arg-type]
@@ -413,6 +417,7 @@ class MCPStartTests(unittest.IsolatedAsyncioTestCase):
                 "message": "Analysis cannot be resumed while its status is IN_PROGRESS.",
             },
         )
+        scheduler_factory.return_value.note_new_analysis.assert_not_called()
         workflow_runner.assert_not_called()
 
     async def test_resume_requires_case_id_for_provided_input(self) -> None:

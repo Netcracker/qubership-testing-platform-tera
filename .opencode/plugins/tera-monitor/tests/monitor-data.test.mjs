@@ -310,6 +310,43 @@ test("uses currentStepId instead of resume checkpoint and preserves insufficient
   assert.equal(view.phases.at(-1)?.status, "PENDING")
 })
 
+test("projects every concurrently active test with its own phase", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const tests = [
+    testState("active-a", "IN_PROGRESS", [
+      step("TEST_RUN", "COMPLETED"),
+      step("TEST_CASE", "COMPLETED"),
+      step("TEST_DESCRIPTION", "COMPLETED"),
+      step("VALIDATE_TEST_CASE", "IN_PROGRESS", "step-a-validate"),
+    ], 1),
+    testState("active-b", "IN_PROGRESS", [
+      step("TEST_RUN", "COMPLETED"),
+      step("TEST_CASE", "COMPLETED"),
+      step("TEST_DESCRIPTION", "COMPLETED"),
+      step("VALIDATE_TEST_CASE", "COMPLETED"),
+      step("ANALYZE_EXECUTION", "IN_PROGRESS", "step-b-analyze"),
+    ], 2),
+  ]
+  await writeState(path.join(root, DATED_ID), state(DATED_ID, tests, {
+    progress: {
+      totalTests: 2,
+      completedTests: 0,
+      currentTestId: null,
+      currentStepId: null,
+    },
+    checkpoint: { activeTestCaseId: null, activeStepId: null },
+  }))
+
+  const [reference] = await listAnalyses(root)
+  const view = await readAnalysisSnapshot(root, reference)
+
+  assert.deepEqual(
+    view?.activeTests.map(({ testCaseId, currentPhase }) => [testCaseId, currentPhase]),
+    [["active-a", "VALIDATE_TEST_CASE"], ["active-b", "ANALYZE_EXECUTION"]],
+  )
+})
+
 test("renders completed test phases while PUBLISH is active", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "tera-monitor-"))
   t.after(() => rm(root, { recursive: true, force: true }))

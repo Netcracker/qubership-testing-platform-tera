@@ -20,6 +20,7 @@ from src.core.workflow import (
     _content_type_for_path,
     _locator_scheme,
 )
+from src.core.test_scheduler import PriorityTestScheduler
 from src.core.workflow_events import WorkflowEvent, WorkflowEventType
 
 
@@ -353,6 +354,8 @@ class WorkflowRunnerTests(unittest.TestCase):
         llm: FakeLLM,
         *,
         continue_if_test_description_not_found: bool = False,
+        thread_pool_size: int = 1,
+        test_scheduler: PriorityTestScheduler | None = None,
     ) -> WorkflowRunner:
         project_name = (
             "configured-project-enabled" if continue_if_test_description_not_found else "configured-project-default"
@@ -362,7 +365,8 @@ class WorkflowRunnerTests(unittest.TestCase):
         config_path.parent.mkdir(parents=True, exist_ok=True)
         flag = "true" if continue_if_test_description_not_found else "false"
         config_path.write_text(
-            f"cloud_enable: false\nworkflow:\n  continue_if_test_description_not_found: {flag}\n",
+            f"cloud_enable: false\nworkflow:\n  thread_pool_size: {thread_pool_size}\n"
+            f"  continue_if_test_description_not_found: {flag}\n",
             encoding="utf-8",
         )
         return WorkflowRunner(
@@ -370,6 +374,108 @@ class WorkflowRunnerTests(unittest.TestCase):
             project_root=project_root,
             input_resolver=resolver,
             llm_client=llm,
+            test_scheduler=test_scheduler,
+        )
+
+    def test_parallel_test_jobs_keep_phase_order_and_wait_before_publish(self) -> None:
+        class OverlappingLLM(FakeLLM):
+            def __init__(self) -> None:
+                super().__init__()
+                self.lock = threading.Lock()
+                self.active_analyses = 0
+                self.max_active_analyses = 0
+                self.overlap_started = threading.Event()
+                self.release_analyses = threading.Event()
+                self.publish_started_after_classification = False
+                self.classified = 0
+
+            def send(
+                self,
+                prompt: str,
+                context: Mapping[str, Any] | str,
+                *,
+                step_type: str | None = None,
+                response_format: dict[str, Any] | None = None,
+            ) -> str:
+                if step_type == "ANALYZE_EXECUTION":
+                    with self.lock:
+                        self.active_analyses += 1
+                        self.max_active_analyses = max(self.max_active_analyses, self.active_analyses)
+                        if self.active_analyses >= 2:
+                            self.overlap_started.set()
+                    try:
+                        assert self.release_analyses.wait(timeout=10)
+                        return super().send(
+                            prompt,
+                            context,
+                            step_type=step_type,
+                            response_format=response_format,
+                        )
+                    finally:
+                        with self.lock:
+                            self.active_analyses -= 1
+                if step_type == "CLASSIFY_FAILURE":
+                    result = super().send(
+                        prompt,
+                        context,
+                        step_type=step_type,
+                        response_format=response_format,
+                    )
+                    with self.lock:
+                        self.classified += 1
+                    return result
+                if step_type == "PUBLISH":
+                    with self.lock:
+                        self.publish_started_after_classification = self.classified == 3
+                return super().send(
+                    prompt,
+                    context,
+                    step_type=step_type,
+                    response_format=response_format,
+                )
+
+        llm = OverlappingLLM()
+        events: list[WorkflowEvent] = []
+        scheduler = PriorityTestScheduler(max_workers=2)
+        runner = self._runner(FakeResolver(), llm, thread_pool_size=2, test_scheduler=scheduler)
+        runner.event_reporter = events.append
+        result_box: list[dict[str, Any]] = []
+        error_box: list[BaseException] = []
+
+        def run_workflow() -> None:
+            try:
+                result_box.append(runner.start(str(self.summary)))
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                error_box.append(exc)
+
+        workflow_thread = threading.Thread(target=run_workflow)
+        workflow_thread.start()
+        self.assertTrue(llm.overlap_started.wait(timeout=10))
+        llm.release_analyses.set()
+        workflow_thread.join(timeout=30)
+
+        self.assertFalse(workflow_thread.is_alive())
+        self.assertEqual(error_box, [])
+        self.assertEqual(result_box[0]["status"], "COMPLETED")
+        self.assertEqual(llm.max_active_analyses, 2)
+        self.assertTrue(llm.publish_started_after_classification)
+        completed_classifications = [
+            event
+            for event in events
+            if event.event_type is WorkflowEventType.PHASE_COMPLETED and event.phase == "CLASSIFY_FAILURE"
+        ]
+        publish_request_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type is WorkflowEventType.LLM_REQUEST_STARTED and event.phase == "PUBLISH"
+        )
+        self.assertEqual(len(completed_classifications), 3)
+        self.assertEqual(
+            sum(
+                event.event_type is WorkflowEventType.PHASE_COMPLETED and event.phase == "CLASSIFY_FAILURE"
+                for event in events[:publish_request_index]
+            ),
+            3,
         )
 
     def test_progress_events_are_emitted_after_commits_without_state_fields(self) -> None:
@@ -488,6 +594,8 @@ class WorkflowRunnerTests(unittest.TestCase):
 
     def test_remote_repository_is_preserved_until_waiting_input_is_resumed(self) -> None:
         class WaitingResolver(FakeResolver):
+            clone_existed_at_cleanup = False
+
             def __init__(self) -> None:
                 super().__init__()
                 self.lifecycle: list[str] = []
@@ -1283,6 +1391,58 @@ class WorkflowRunnerTests(unittest.TestCase):
             ["COMPLETED", "COMPLETED", "COMPLETED"],
         )
 
+    def test_addressed_resume_accepts_each_individual_input_source(self) -> None:
+        class MissingOnePhaseResolver(FakeResolver):
+            def __init__(self, missing_phase: str) -> None:
+                super().__init__()
+                self.missing_phase = missing_phase
+
+            def resolve_test_run(self, test, summary):
+                return None if self.missing_phase == "TEST_RUN" else super().resolve_test_run(test, summary)
+
+            def resolve_test_case(self, test_run, test, summary):
+                if self.missing_phase == "TEST_CASE":
+                    return None
+                return super().resolve_test_case(test_run, test, summary)
+
+            def resolve_test_description(self, test_case, test, summary):
+                if self.missing_phase == "DESCRIPTION":
+                    return None
+                return super().resolve_test_description(test_case, test, summary)
+
+            def load_provided_input(self, locator: str, phase: str, test: Mapping[str, Any]) -> InputFile:
+                if phase == "TEST_RUN":
+                    return InputFile(locator, json.dumps({"name": test["test_name"], "status": "FAILED"}).encode())
+                if phase == "TEST_CASE":
+                    return InputFile(locator, f"def test_{test['test_name']}(): pass\n".encode())
+                return InputFile(locator, f"# {test['test_name']}\nMust pass.\n".encode())
+
+        source_arguments = {
+            "TEST_RUN": ("test_run_source", "C:/fixtures/run.json"),
+            "TEST_CASE": ("test_case_source", "C:/fixtures/case.py"),
+            "DESCRIPTION": ("test_description_source", "C:/fixtures/description.md"),
+        }
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+
+        for missing_phase, (argument_name, locator) in source_arguments.items():
+            with self.subTest(phase=missing_phase):
+                resolver = MissingOnePhaseResolver(missing_phase)
+                runner = self._runner(resolver, FakeLLM())
+                initial = runner.start(str(self.summary))
+                self.assertEqual(initial["status"], "WAITING_FOR_DATA")
+                resumed = runner.resume(
+                    initial["analysisId"],
+                    test_case_id="TC-A",
+                    **{argument_name: locator},
+                )
+                self.assertEqual(resumed["status"], "COMPLETED")
+                analysis_directory = Path(initial["analysisDirectory"])
+                manifest = json.loads((analysis_directory / "inputs" / "manifest.json").read_text(encoding="utf-8"))
+                self.assertTrue(
+                    any(source["sourceLocator"] == locator for source in manifest["sources"]),
+                )
+
     def test_ordinary_resume_only_report_does_not_rerun_publish(self) -> None:
         llm = FakeLLM()
         runner = self._runner(FakeResolver(), llm)
@@ -1730,6 +1890,36 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual("sha256:" + hashlib.sha256(normalized_config).hexdigest(), legacy_hash)
 
         resumed = runner.resume(state["identity"]["analysisId"])
+
+        self.assertEqual(resumed["status"], "COMPLETED")
+
+    def test_resume_ignores_thread_pool_size_change(self) -> None:
+        class FailFirstAnalysisLLM(FakeLLM):
+            failed = False
+
+            def send(self, *args: Any, **kwargs: Any) -> str:
+                if kwargs.get("step_type") == "ANALYZE_EXECUTION" and not self.failed:
+                    self.failed = True
+                    raise ValueError("temporary LLM failure")
+                return super().send(*args, **kwargs)
+
+        self.summary_data["test_details"] = [{"status": "FAILED", "test_name": "TC-A"}]
+        self.summary.write_text(json.dumps(self.summary_data), encoding="utf-8")
+        project_root = self.root / "pool-config-project"
+        config_path = project_root / "config" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("cloud_enable: false\nworkflow:\n  thread_pool_size: 1\n", encoding="utf-8")
+        llm = FailFirstAnalysisLLM()
+        runner = WorkflowRunner(
+            analysis_root=self.root / "analysis",
+            project_root=project_root,
+            input_resolver=FakeResolver(),
+            llm_client=llm,
+        )
+        started = runner.start(str(self.summary))
+        config_path.write_text("cloud_enable: false\nworkflow:\n  thread_pool_size: 4\n", encoding="utf-8")
+
+        resumed = runner.resume(started["analysisId"])
 
         self.assertEqual(resumed["status"], "COMPLETED")
 

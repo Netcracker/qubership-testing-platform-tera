@@ -11,6 +11,7 @@ test_case_path: ["TestGeneration\\tests\\TestScenario"]
 test_design_path: ["TestGeneration\\tests\\TestDesign"]
 
 workflow:
+  thread_pool_size: 1
   continue_if_test_description_not_found: false
 
 log:

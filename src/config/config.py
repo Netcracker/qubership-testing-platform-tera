@@ -93,6 +93,14 @@ class Config:
             raise ValueError("workflow.continue_if_test_description_not_found must be a YAML boolean.")
         return value
 
+    def thread_pool_size(self) -> int:
+        """Return the validated process-wide limit for concurrent test jobs."""
+        workflow = self.section("workflow")
+        value = workflow.get("thread_pool_size", 1)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("workflow.thread_pool_size must be a positive integer.")
+        return value
+
     def path_list(self, key: str) -> list[str]:
         """Return a validated path list, accepting legacy lowercase keys."""
         value = self.get(key, self.get(key.lower()))

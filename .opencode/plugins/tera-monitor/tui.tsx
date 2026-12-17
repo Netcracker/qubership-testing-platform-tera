@@ -465,6 +465,17 @@ function AnalysisDetails(props: {
       </For>
 
       <text fg={props.theme.text.base}>Tests</text>
+      <text fg={props.theme.text.muted}>Currently active tests: {props.view.activeTests.length}</text>
+      <For each={props.view.activeTests}>
+        {(test) => (
+          <text fg={phaseColor(props.theme, test.currentPhaseStatus ?? "IN_PROGRESS")}>
+            {test.testCaseId} · {test.currentPhase ? phaseLabel(test.currentPhase) : "—"}
+            {test.currentPhaseStartedAt
+              ? ` (${formatDuration(Math.max(0, now() - Date.parse(test.currentPhaseStartedAt)))})`
+              : ""}
+          </text>
+        )}
+      </For>
       <text fg={props.theme.text.muted}>
         Completed with results: {completedTestCount() > 0
           ? `${completedTestCount()} · ${completedTests().map((test) => test.testCaseId).join(", ")}${completedTestCount() > completedTests().length ? ", …" : ""}`

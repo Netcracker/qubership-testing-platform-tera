@@ -35,6 +35,9 @@ export interface TestView {
   detail?: string
   canResume: boolean
   nextInputPhase?: "TEST_RUN" | "TEST_CASE" | "TEST_DESCRIPTION"
+  currentPhase?: string
+  currentPhaseStatus?: string
+  currentPhaseStartedAt?: string
 }
 
 export interface MonitorView {
@@ -51,6 +54,7 @@ export interface MonitorView {
   currentTestStatus?: TestView["status"]
   currentPhase?: string
   currentPhaseStatus?: string
+  activeTests: TestView[]
   phases: PhaseView[]
   tests: TestView[]
   analysisError?: string
@@ -512,8 +516,15 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
         nextUncommittedStep !== undefined || reportRetryTestCaseId === testCaseId
       ),
       nextInputPhase,
+      currentPhase: asString(activeStep?.stepType),
+      currentPhaseStatus: activeStep ? stepStatus(activeStep) : undefined,
+      currentPhaseStartedAt: asString(activeStep?.startedAt),
     }
   })
+
+  const activeTests = testViews.filter((test) =>
+    test.status === "IN_PROGRESS" && test.currentPhase !== undefined && test.currentPhaseStatus === "IN_PROGRESS",
+  )
 
   const currentTestId = asString(progress.currentTestId)
     ?? asString(checkpoint.activeTestCaseId)
@@ -646,6 +657,7 @@ function projectState(state: JsonObject, bridgeRevision?: string): MonitorView {
     currentTestStatus: currentTest ? testStatus(currentTest, testSteps.get(currentTestId ?? "") ?? []) : undefined,
     currentPhase,
     currentPhaseStatus,
+    activeTests,
     phases,
     tests: testViews,
     analysisError: asString(rootError?.code),
