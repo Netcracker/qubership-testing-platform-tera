@@ -1,0 +1,37 @@
+{
+  "stepId": "step-106",
+  "stepType": "CLASSIFY_FAILURE",
+  "output": {
+    "diagnosis": {
+      "failureCategory": "MULTIPLE_ISSUES",
+      "rootCause": null,
+      "confirmedCauses": [
+        {
+          "category": "AUTO_TEST_ISSUE",
+          "summary": "The test does not assert the documented HTTP 201 response.",
+          "evidenceRefs": [
+            { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" }
+          ]
+        },
+        {
+          "category": "SOLUTION_ISSUE",
+          "summary": "The service returned HTTP 500 for a request that conforms to the documented contract.",
+          "evidenceRefs": [
+            { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+          ]
+        }
+      ],
+      "evidenceRefs": [
+        { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" },
+        { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+      ],
+      "alternativeHypotheses": []
+    }
+  },
+  "evidenceRefs": [
+    { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000009", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/assertions" },
+    { "evidenceId": "EV-ID-TC-42-2026-12-02-10000000-0000-4000-8000-000000000010", "sourceRef": "inputs/tests/TC-42/testRunReport/test-run-report.json", "location": "json-pointer:/steps/8/response" }
+  ],
+  "missingInformation": [],
+  "error": null
+}

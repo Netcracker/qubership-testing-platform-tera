@@ -1,0 +1,15 @@
+{
+  "stepId": "step-103",
+  "stepType": "VALIDATE_TEST_CASE",
+  "testCaseId": "TC_002_v001_CreateRca",
+  "inputRefs": [
+    "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+    "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+    "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json"
+  ],
+  "context": {
+    "testDescriptionPath": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+    "testCasePath": "tests/TestScenario/CreateRca.spec.ts",
+    "criteriaCatalog": ["SCENARIO_INTENT", "PRECONDITIONS", "STEP_COVERAGE", "STEP_SEMANTICS", "DATA_FLOW", "ASSERTIONS", "DEPENDENCIES_AND_CONTRACTS", "FINAL_STATE"]
+  }
+}

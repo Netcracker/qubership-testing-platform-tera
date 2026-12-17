@@ -1,0 +1,45 @@
+{
+  "stepId": "step-103",
+  "stepType": "VALIDATE_TEST_CASE",
+  "output": {
+    "matrix": [
+      {
+        "requirementId": "REQ-001",
+        "criterion": "ASSERTIONS",
+        "mandatory": null,
+        "severity": "MAJOR",
+        "requirement": {
+          "source": "TestDescription",
+          "description": "The RCA API call returns HTTP 200 OK.",
+          "sourceRefs": [
+            {
+              "file": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+              "startLine": 163,
+              "endLine": 163
+            }
+          ]
+        },
+        "testCaseImplementation": {
+          "stepId": "step-11",
+        "description": "The workflow calls the RCA endpoint and checks only that the response is truthy; it does not assert the HTTP status."
+        },
+        "testCaseRefs": [
+          { "file": "tests/Business/CustomerOnboardingWorkflow.ts", "startLine": 124, "endLine": 127 }
+        ],
+        "expectedBehavior": "HTTP status 200 is returned",
+        "actualBehavior": { "status": "NOT_AVAILABLE", "description": null },
+        "matchStatus": "MISMATCH",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000002", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts", "location": "lines:124-127" }
+        ],
+        "reasoning": "The visible implementation checks only that a response exists and does not assert HTTP 200. The source states the expected status but does not establish mandatory wording, so mandatory is null.",
+        "missingInformation": []
+      }
+    ]
+  },
+  "evidenceRefs": [
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000002", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts", "location": "lines:124-127" }
+  ],
+  "missingInformation": [],
+  "error": null
+}

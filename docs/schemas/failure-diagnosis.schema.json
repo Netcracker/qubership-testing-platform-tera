@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "failure-diagnosis.schema.json",
+  "title": "TERA Failure Diagnosis",
+  "description": "Структура значения output.diagnosis шага CLASSIFY_FAILURE. Не включает validation status/coverage, recommendations или nextAction: ими управляет Python Core. При MULTIPLE_ISSUES подтверждённые причины передаются отдельными записями в confirmedCauses; rootCause равен null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["failureCategory", "rootCause", "confirmedCauses", "evidenceRefs", "alternativeHypotheses"],
+  "properties": {
+    "failureCategory": {
+      "type": "string",
+      "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", "MULTIPLE_ISSUES", "UNKNOWN"],
+      "description": "Диагностическая категория; бинарная классификация не обязательна и не заменяет эти категории."
+    },
+    "rootCause": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+        "required": ["summary", "confidence", "status"],
+      "properties": {
+        "summary": { "type": "string", "minLength": 1 },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Некалиброванная ориентировочная оценка LLM, не являющаяся вероятностью и не используемая для выбора категории или маршрута."
+        },
+        "status": { "type": "string", "minLength": 1 }
+      }
+    },
+    "confirmedCauses": {
+      "type": "array",
+      "description": "Отдельные подтверждённые причины только для MULTIPLE_ISSUES; в остальных категориях массив пуст.",
+      "items": { "$ref": "#/$defs/confirmedCause" }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": { "$ref": "evidence-ref.schema.json" },
+      "description": "Подтверждающие evidence для классификации и установленной причины."
+    },
+    "alternativeHypotheses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "summary", "evidenceRefs"],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", "MULTIPLE_ISSUES", "UNKNOWN"]
+          },
+          "summary": { "type": "string", "minLength": 1 },
+          "evidenceRefs": {
+            "type": "array",
+            "items": { "$ref": "evidence-ref.schema.json" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "confirmedCause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "summary", "evidenceRefs"],
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE"],
+          "description": "Конкретная категория этой причины; UNKNOWN и MULTIPLE_ISSUES не являются категориями отдельной причины."
+        },
+        "summary": { "type": "string", "minLength": 1 },
+        "evidenceRefs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "evidence-ref.schema.json" }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "description": "При UNKNOWN установленная первопричина отсутствует; неподтверждённые версии при необходимости перечисляются как alternativeHypotheses.",
+      "if": {
+        "properties": { "failureCategory": { "const": "UNKNOWN" } },
+        "required": ["failureCategory"]
+      },
+      "then": {
+        "properties": {
+          "rootCause": { "type": "null" },
+          "confirmedCauses": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "description": "MULTIPLE_ISSUES требует не менее двух отдельных подтверждённых причин; одиночные категории используют rootCause, UNKNOWN не задаёт подтверждённую причину.",
+      "if": {
+        "properties": { "failureCategory": { "const": "MULTIPLE_ISSUES" } },
+        "required": ["failureCategory"]
+      },
+      "then": {
+        "properties": {
+          "rootCause": { "type": "null" },
+          "confirmedCauses": { "minItems": 2 },
+          "evidenceRefs": { "type": "array", "minItems": 1 }
+        }
+      }
+    },
+    {
+      "description": "Вне MULTIPLE_ISSUES подтверждённых причин в списке нет.",
+      "if": {
+        "properties": { "failureCategory": { "not": { "const": "MULTIPLE_ISSUES" } } },
+        "required": ["failureCategory"]
+      },
+      "then": {
+        "properties": { "confirmedCauses": { "maxItems": 0 } }
+      }
+    },
+    {
+      "description": "Одиночная установленная категория должна быть обоснована rootCause и хотя бы одной ссылкой на evidence.",
+      "if": {
+        "properties": {
+          "failureCategory": {
+            "not": { "enum": ["UNKNOWN", "MULTIPLE_ISSUES"] }
+          }
+        },
+        "required": ["failureCategory"]
+      },
+      "then": {
+        "properties": {
+          "rootCause": { "type": "object" },
+          "evidenceRefs": { "type": "array", "minItems": 1 }
+        }
+      }
+    }
+  ]
+}

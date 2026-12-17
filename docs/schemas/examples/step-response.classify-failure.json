@@ -1,0 +1,30 @@
+{
+  "stepId": "step-105",
+  "stepType": "CLASSIFY_FAILURE",
+  "output": {
+    "diagnosis": {
+      "failureCategory": "SOLUTION_ISSUE",
+      "rootCause": {
+        "summary": "The application rejected a request that conforms to the documented input contract.",
+        "confidence": 0.78,
+        "status": "SUPPORTED"
+      },
+      "confirmedCauses": [],
+      "evidenceRefs": [
+        { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000004", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11/response" }
+      ],
+      "alternativeHypotheses": [
+        {
+          "category": "TEST_DATA_ISSUE",
+          "summary": "A required account attribute may be missing from the test data.",
+          "evidenceRefs": []
+        }
+      ]
+    }
+  },
+  "evidenceRefs": [
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000004", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11/response" }
+  ],
+  "missingInformation": [],
+  "error": null
+}

@@ -1,0 +1,11 @@
+# This file replaces the super-linter template of the same name.
+#
+# isort owns import sorting (see the sibling .isort.cfg template): its black profile does
+# not put a blank line between third-party and first-party imports, which I001 demands, so
+# the two rules would keep fighting over the same lines. TRY004 asks for TypeError on
+# invalid types, but the public behavior of TERA is to raise ValueError/WorkflowError for
+# them; changing the exception classes would change that behavior, not the formatting.
+line-length = 120
+
+[lint]
+ignore = ["E203", "I001", "TRY004"]

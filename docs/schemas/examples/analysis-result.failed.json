@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "analysis-790",
+  "analysisDate": "2026-11-06",
+  "testRunExecutionId": "exec-124",
+  "analysisStatus": "FAILED",
+  "tasks": [],
+  "nextAction": null,
+  "missingInformation": [
+    {
+      "item": "execution_info.testRunExecutionId",
+      "reason": "Обязательное поле отсутствует в summary-test-run-report (PREPARE.1, DEC-011)."
+    }
+  ],
+  "testResults": []
+}
