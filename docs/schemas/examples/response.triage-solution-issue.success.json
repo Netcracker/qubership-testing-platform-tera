@@ -1,0 +1,12 @@
+{
+  "taskId": "b13d",
+  "taskType": "TRIAGE_SOLUTION_ISSUE",
+  "status": "COMPLETED",
+  "result": {
+    "status": "SUCCESS",
+    "summary": "Suspected solution issue confirmed; defect ticket created.",
+    "defectUrl": "https://example.org/defects/456",
+    "severity": "MAJOR"
+  },
+  "timestamp": "2026-11-25T10:05:00Z"
+}

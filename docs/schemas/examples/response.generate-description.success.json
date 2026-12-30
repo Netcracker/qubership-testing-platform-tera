@@ -1,0 +1,21 @@
+{
+  "taskId": "b13d837c84d03650abf3",
+  "taskType": "TEST_DESCRIPTION_GENERATION",
+  "context": {
+    "testCaseId": "TC_003_v001_CreateCustomer",
+    "testRunExecutionId": "exec-123456"
+  },
+  "status": "completed",
+  "result": {
+    "status": "SUCCESS",
+    "summary": "TestDescription was generated and published successfully.",
+    "testDescriptionUrl": "https://git.example.com/PROD.ATP/projects.atp/exampleproject/exampleproject-tests/-/raw/IPG_21_Iteration/TestGeneration/tests/TestDesign/TC_003_v001_CreateCustomer-test-description.md",
+    "publicationStatus": "PUBLISHED",
+    "validation": {
+      "status": "PASSED",
+      "testCaseId": "TC_003_v001_CreateCustomer",
+      "descriptionLinkedToAutotest": true
+    }
+  },
+  "timestamp": "2026-11-24T10:01:30Z"
+}

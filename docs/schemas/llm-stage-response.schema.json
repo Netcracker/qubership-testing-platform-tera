@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "llm-stage-response.schema.json",
+  "title": "Ответ LLM-этапа TERA",
+  "description": "Черновая структура ответа, который Python Core получает непосредственно от LLM. Не содержит файлового handoff, transport correlation ID или ошибок MCP. Применение требует утверждения PI-контрактов.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stepType", "output", "evidenceRefs", "missingInformation"],
+  "properties": {
+    "stepType": {
+      "type": "string",
+      "enum": ["VALIDATE_TEST_CASE", "ANALYZE_EXECUTION", "CLASSIFY_FAILURE", "PUBLISH"]
+    },
+    "output": { "type": "object" },
+    "evidenceRefs": {
+      "type": "array",
+      "items": { "$ref": "evidence-ref.schema.json" }
+    },
+    "missingInformation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item"],
+        "properties": {
+          "item": { "type": "string", "minLength": 1 },
+          "reason": { "type": ["string", "null"] },
+          "required": { "type": ["boolean", "null"] },
+          "correlationId": { "type": ["string", "null"] }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "stepType": { "const": "VALIDATE_TEST_CASE" } }, "required": ["stepType"] },
+      "then": {
+        "properties": {
+          "output": {
+            "additionalProperties": false,
+            "required": ["matrix"],
+            "properties": { "matrix": { "$ref": "conformance-matrix.schema.json" } }
+          },
+          "evidenceRefs": { "type": "array" },
+          "missingInformation": { "type": "array" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "stepType": { "const": "ANALYZE_EXECUTION" } }, "required": ["stepType"] },
+      "then": {
+        "properties": {
+          "output": {
+            "additionalProperties": false,
+            "required": ["analysis"],
+            "properties": { "analysis": { "$ref": "execution-analysis.schema.json" } }
+          },
+          "evidenceRefs": { "type": "array" },
+          "missingInformation": { "type": "array" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "stepType": { "const": "CLASSIFY_FAILURE" } }, "required": ["stepType"] },
+      "then": {
+        "properties": {
+          "output": {
+            "additionalProperties": false,
+            "required": ["diagnosis"],
+            "properties": { "diagnosis": { "$ref": "failure-diagnosis.schema.json" } }
+          },
+          "evidenceRefs": { "type": "array" },
+          "missingInformation": { "type": "array" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "stepType": { "const": "PUBLISH" } }, "required": ["stepType"] },
+      "then": {
+        "properties": {
+          "output": {
+            "additionalProperties": false,
+            "required": ["analysisResult"],
+            "properties": { "analysisResult": { "$ref": "analysis-result.schema.json" } }
+          },
+          "evidenceRefs": { "type": "array" },
+          "missingInformation": { "type": "array" }
+        }
+      }
+    }
+  ]
+}

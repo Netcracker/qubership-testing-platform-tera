@@ -1,0 +1,23 @@
+{
+  "stepId": "step-104",
+  "stepType": "ANALYZE_EXECUTION",
+  "output": {
+    "analysis": {
+      "executionSummary": "The test completed setup and failed on the account creation request.",
+      "firstSignificantDeviation": {
+        "description": "The account creation endpoint returned HTTP 422 instead of the documented HTTP 201.",
+        "expectedBehavior": "HTTP 201 with a customer identifier.",
+        "actualBehavior": "HTTP 422 with an empty response body.",
+        "evidenceRefs": [
+          { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000004", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11/response" }
+        ]
+      }
+    }
+  },
+  "evidenceRefs": [
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000005", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps" },
+    { "evidenceId": "EV-ID-TC_002_v001_CreateRca-2026-12-02-10000000-0000-4000-8000-000000000004", "sourceRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json", "location": "json-pointer:/steps/11/response" }
+  ],
+  "missingInformation": [],
+  "error": null
+}

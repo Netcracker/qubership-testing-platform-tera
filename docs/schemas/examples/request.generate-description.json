@@ -1,0 +1,12 @@
+{
+  "taskId": "b13d837c84d03650",
+  "taskType": "TEST_DESCRIPTION_GENERATION",
+  "description": "Generate TestDescription for an existing autotest using reverse generation.",
+  "timestamp": "2026-10-28T10:00:00Z",
+  "context": {
+    "testCaseId": "TC_003_v001_CreateCustomer",
+    "testRunExecutionId": "exec-123",
+    "testRunReportUrl": "https://atp3-results-exampleproject.atp3prod.managed.example.cloud/Report/RT-QA15/2026-11-02/13-39-16/allure-report/data/test-cases/e30e846b-5192-48da-b60d-5e4df3a35d32.json",
+    "testSourceUrl": "https://git.example.com/PROD.ATP/projects.atp/exampleproject/exampleproject-tests/-/blob/IPG_21_Iteration/tests/TestScenario/CreateCustomer.spec.ts"
+  }
+}

@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "llm-stage-request-common.schema.json",
+  "title": "Общие элементы запросов LLM-этапов",
+  "description": "Переиспользуемые определения контекстов запросов ANALYZE_EXECUTION, CLASSIFY_FAILURE и PUBLISH.",
+  "$defs": {
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "status", "timestamp"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["PASSED", "FAILED", "SKIPPED", "PARTIAL", "STOPPED"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "coverage"],
+      "properties": {
+        "status": { "type": "string", "enum": ["VALIDATED", "NOT_VALIDATED", "INCONCLUSIVE", "NOT_PERFORMED"] },
+        "coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+      }
+    },
+    "inputRefs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["testCase", "testDescription", "testRunReport", "testCaseDependencies"],
+      "properties": {
+        "testCase": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+        "testDescription": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+        "testRunReport": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+        "testCaseDependencies": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["testCase", "testRunReport", "testCaseDependencies"],
+      "properties": {
+        "testCase": { "type": "string" },
+        "testDescription": { "type": "string" },
+        "testRunReport": { "type": "string" },
+        "testCaseDependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceRef", "sourceLocator", "content"],
+            "properties": {
+              "sourceRef": { "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" },
+              "sourceLocator": { "type": "string", "minLength": 1 },
+              "content": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": { "$ref": "evidence-ref.schema.json" }
+    },
+    "validationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["matrix"],
+      "properties": {
+        "matrix": { "$ref": "conformance-matrix.schema.json" }
+      }
+    },
+    "testAnalysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["analysis"],
+      "properties": {
+        "analysis": { "$ref": "execution-analysis.schema.json" }
+      }
+    },
+    "missingInformation": {
+      "type": "array",
+      "items": { "$ref": "llm-stage-response.schema.json#/properties/missingInformation/items" }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "testCaseId", "actionType", "channel", "createdAt"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "actionType": { "type": "string", "enum": ["REPAIR_TEST", "TRIAGE_SOLUTION_ISSUE", "GENERATE_DESCRIPTION", "COLLECT_EVIDENCE", "HUMAN_TRIAGE"] },
+        "category": { "type": ["string", "null"], "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", null] },
+        "reason": { "type": "string", "minLength": 1 },
+        "evidenceRefs": { "$ref": "#/$defs/evidenceRefs" },
+        "channel": { "type": "string", "enum": ["ISSUE", "STORAGE"] },
+        "requestRef": { "anyOf": [{ "$ref": "input-manifest.schema.json#/$defs/opaqueFileRef" }, { "type": "null" }] },
+        "issueUrl": { "type": ["string", "null"], "format": "uri" },
+        "issueId": { "type": ["integer", "null"] },
+        "issueTitle": { "type": ["string", "null"] },
+        "targetAgent": { "type": ["string", "null"] },
+        "taskType": { "type": ["string", "null"] },
+        "approvalStatus": { "type": ["string", "null"], "enum": ["PENDING", "APPROVED", "REJECTED", null] },
+        "issueCreationStatus": { "type": ["string", "null"], "enum": ["NOT_REQUESTED", "CREATING", "CREATED", "FAILED", null] },
+        "issueCreationError": { "type": ["string", "null"] },
+        "request": { "$ref": "request.schema.json" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "nextAction": { "$ref": "analysis-result.schema.json#/properties/nextAction" },
+    "flakyAssessment": { "$ref": "analysis-result.schema.json#/$defs/testResult/properties/flakyAssessment" },
+    "recommendations": { "$ref": "analysis-result.schema.json#/$defs/testResult/properties/recommendations" },
+    "interimTestResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "testCaseId",
+        "testCasePath",
+        "analysisStatus",
+        "validation",
+        "diagnosis",
+        "flakyAssessment",
+        "recommendations",
+        "missingInformation",
+        "nextAction",
+        "runs"
+      ],
+      "properties": {
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "testCasePath": { "type": ["string", "null"], "minLength": 1 },
+        "analysisStatus": { "type": "string", "enum": ["IN_PROGRESS", "FAILED"] },
+        "validation": { "$ref": "#/$defs/validation" },
+        "diagnosis": { "type": "null" },
+        "flakyAssessment": { "$ref": "#/$defs/flakyAssessment" },
+        "recommendations": { "type": "array", "maxItems": 0 },
+        "missingInformation": { "$ref": "#/$defs/missingInformation" },
+        "nextAction": { "$ref": "#/$defs/nextAction" },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "analysisStatus": { "const": "IN_PROGRESS" } }, "required": ["analysisStatus"] },
+          "then": { "properties": { "missingInformation": { "minItems": 1, "items": { "required": ["required", "correlationId"] } } } }
+        }
+      ]
+    },
+    "completedTestResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "testCaseId",
+        "testCasePath",
+        "analysisStatus",
+        "validation",
+        "diagnosis",
+        "analysis",
+        "runs",
+        "missingInformation"
+      ],
+      "properties": {
+        "testCaseId": { "type": "string", "minLength": 1 },
+        "testCasePath": { "type": ["string", "null"], "minLength": 1 },
+        "analysisStatus": { "type": "string", "const": "COMPLETED" },
+        "validation": { "$ref": "#/$defs/validation" },
+        "diagnosis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "failureCategory",
+            "rootCause",
+            "confirmedCauses",
+            "expectedBehavior",
+            "actualBehavior",
+            "evidenceRefs",
+            "alternativeHypotheses"
+          ],
+          "properties": {
+            "failureCategory": { "type": "string", "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", "MULTIPLE_ISSUES", "UNKNOWN"] },
+            "rootCause": {
+              "anyOf": [
+                { "$ref": "analysis-result.schema.json#/$defs/testResult/properties/diagnosis/properties/rootCause" },
+                { "type": "null" }
+              ]
+            },
+            "confirmedCauses": {
+              "type": "array",
+              "items": { "$ref": "failure-diagnosis.schema.json#/$defs/confirmedCause" }
+            },
+            "expectedBehavior": { "type": ["string", "null"] },
+            "actualBehavior": { "type": ["string", "null"] },
+            "evidenceRefs": { "$ref": "analysis-result.schema.json#/$defs/evidenceRefs" },
+            "alternativeHypotheses": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["category", "summary", "evidenceRefs"],
+                "properties": {
+                  "category": { "type": "string", "enum": ["AUTO_TEST_ISSUE", "SOLUTION_ISSUE", "TEST_DATA_ISSUE", "TEST_SPECIFICATION_ISSUE", "MULTIPLE_ISSUES", "UNKNOWN"] },
+                  "summary": { "type": "string", "minLength": 1 },
+                  "evidenceRefs": { "$ref": "analysis-result.schema.json#/$defs/evidenceRefs" }
+                }
+              }
+            }
+          }
+        },
+        "flakyAssessment": { "$ref": "#/$defs/flakyAssessment" },
+        "recommendations": { "$ref": "#/$defs/recommendations" },
+        "nextAction": { "$ref": "#/$defs/nextAction" },
+        "analysis": { "$ref": "execution-analysis.schema.json" },
+        "runs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/run" } },
+        "missingInformation": { "$ref": "#/$defs/missingInformation" }
+      }
+    }
+  },
+  "type": "object"
+}

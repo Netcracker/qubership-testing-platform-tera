@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "analysisId": "tera-analysis-001",
+  "sources": [
+    {
+      "sourceKind": "SUMMARY_TEST_RUN_REPORT",
+      "sourceLocator": "s3://<bucket>/<key>/email-notification-results-generated.json",
+      "snapshotRef": "inputs/email-notification-results-generated.json",
+      "sourceHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "sourceKind": "TEST_DESCRIPTION",
+      "sourceLocator": "test-design/TC_002_v001_CreateRca-test-description.md",
+      "snapshotRef": "inputs/tests/TC_002_v001_CreateRca/testDescription/TC_002_v001_CreateRca-test-description.md",
+      "sourceHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "sourceKind": "TEST_CASE",
+      "sourceLocator": "tests/TestScenario/CreateRca.spec.ts",
+      "snapshotRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/TestScenario/CreateRca.spec.ts",
+      "sourceHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "sourceKind": "TEST_CASE_DEPENDENCY",
+      "sourceLocator": "tests/Business/CustomerOnboardingWorkflow.ts",
+      "snapshotRef": "inputs/tests/TC_002_v001_CreateRca/testCase/tests/Business/CustomerOnboardingWorkflow.ts",
+      "sourceHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+      "sourceKind": "TEST_RUN_REPORT",
+      "sourceLocator": "allure-results/test-run-report.json",
+      "snapshotRef": "inputs/tests/TC_002_v001_CreateRca/testRunReport/test-run-report.json",
+      "sourceHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
+      "sourceKind": "TEST_RUN_REPORT_ATTACHMENT",
+      "sourceLocator": "allure-results/attachments/response.txt",
+      "snapshotRef": "inputs/tests/TC_002_v001_CreateRca/attachments/attachments/response.txt",
+      "sourceHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+  ]
+}

@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "response.schema.json",
+  "title": "TERA Response from External Agent",
+  "description": "Ответ внешнего агента. Ветка определяется taskType: AUTOTEST_FIX (D3 §5), TEST_DESCRIPTION_GENERATION (D4 §5; канал передачи ответа в потоке DEC-042 не задан), TRIAGE_SOLUTION_ISSUE (tasks/{taskId}.response.json, D5 §5; DEC-040/OQ-12, OQ-21).",
+  "oneOf": [
+    { "$ref": "#/$defs/autotestFix" },
+    { "$ref": "#/$defs/testDescriptionGeneration" },
+    { "$ref": "#/$defs/triageSolutionIssue" }
+  ],
+  "$defs": {
+    "autotestFix": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Ответ Test Generation Agent (AUTOTEST_FIX). result.validation — по DEC-036.",
+      "required": ["taskId", "taskType", "context", "status", "result", "timestamp"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "AUTOTEST_FIX" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCaseId", "testRunExecutionId"],
+          "properties": {
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "testRunExecutionId": { "type": "string", "minLength": 1 }
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["REQUESTED", "PROCESSING", "COMPLETED"],
+          "description": "Общий статус обработки задачи (D3 §6)."
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "summary"],
+          "properties": {
+            "status": { "type": "string", "enum": ["SUCCESS", "FAILED"] },
+            "summary": { "type": "string", "minLength": 1 },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["type", "description"],
+                "properties": {
+                  "type": { "type": "string" },
+                  "description": { "type": "string" }
+                }
+              }
+            },
+            "pullRequestUrl": { "type": ["string", "null"], "format": "uri" },
+            "validation": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "description": "Перечень result.validation (DEC-036, Q-25b); status не смешивается с testValidationStatus.",
+              "required": ["status", "checkedAt"],
+              "properties": {
+                "status": { "type": "string", "enum": ["PASSED", "FAILED", "NOT_VERIFIABLE"] },
+                "testRunReportUrl": { "type": ["string", "null"], "format": "uri" },
+                "checkedAt": { "type": "string", "format": "date-time" },
+                "reason": { "type": ["string", "null"] }
+              },
+              "allOf": [
+                {
+                  "description": "При PASSED — testRunReportUrl обязателен (DEC-036).",
+                  "if": {
+                    "properties": { "status": { "const": "PASSED" } },
+                    "required": ["status"]
+                  },
+                  "then": { "properties": { "testRunReportUrl": { "type": "string", "format": "uri" } } }
+                },
+                {
+                  "description": "При NOT_VERIFIABLE — reason обязателен (DEC-036).",
+                  "if": {
+                    "properties": { "status": { "const": "NOT_VERIFIABLE" } },
+                    "required": ["status"]
+                  },
+                  "then": { "properties": { "reason": { "type": "string", "minLength": 1 } } }
+                }
+              ]
+            }
+          }
+        },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "testDescriptionGeneration": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Ответ Test Design Generation Agent (TEST_DESCRIPTION_GENERATION). result.validation — по D4 §5.1 (DEC-036 п.5); способ передачи ответа в потоке DEC-042 не определяется.",
+      "required": ["taskId", "taskType", "context", "status", "result", "timestamp"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "TEST_DESCRIPTION_GENERATION" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["testCaseId", "testRunExecutionId"],
+          "properties": {
+            "testCaseId": { "type": "string", "minLength": 1 },
+            "testRunExecutionId": { "type": "string", "minLength": 1 }
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["REQUESTED", "PROCESSING", "COMPLETED", "completed"],
+          "description": "Общий статус обработки задачи (совместимо с D4 §5.1: 'completed'; DEC-040/AMBIGUITY-21)."
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "summary", "publicationStatus"],
+          "properties": {
+            "status": { "type": "string", "enum": ["SUCCESS", "FAILED"] },
+            "summary": { "type": "string", "minLength": 1 },
+            "testDescriptionUrl": { "type": ["string", "null"], "format": "uri" },
+            "publicationStatus": { "type": "string", "enum": ["PUBLISHED", "NOT_PUBLISHED"] },
+            "validation": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "description": "Перечень D4 §5.1 (включает status, testCaseId, descriptionLinkedToAutotest); не применяется контракт D3 (DEC-036 п.5).",
+              "required": ["status", "testCaseId", "descriptionLinkedToAutotest"],
+              "properties": {
+                "status": { "type": "string", "enum": ["PASSED", "FAILED"] },
+                "testCaseId": { "type": "string", "minLength": 1 },
+                "descriptionLinkedToAutotest": { "type": "boolean" }
+              }
+            },
+            "reasonCode": {
+              "type": "string",
+              "enum": [
+                "TEST_SOURCE_UNAVAILABLE",
+                "INSUFFICIENT_CONTEXT",
+                "GENERATION_FAILED",
+                "PUBLICATION_FAILED",
+                "TESTCASE_LINK_FAILED"
+              ]
+            },
+            "reason": { "type": "string" }
+          }
+        },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "triageSolutionIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Ответ Triage Assessment Agent (TRIAGE_SOLUTION_ISSUE), D5 §5; DEC-040/OQ-12, OQ-21, DEC-045. result.validation не входит в текущий response contract TERA; TERA не ожидает и не читает ответ.",
+      "required": ["taskId", "taskType", "status", "result", "timestamp"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1 },
+        "taskType": { "type": "string", "const": "TRIAGE_SOLUTION_ISSUE" },
+        "status": { "type": "string", "enum": ["REQUESTED", "PROCESSING", "COMPLETED"] },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "summary"],
+          "properties": {
+            "status": { "type": "string", "enum": ["SUCCESS", "FAILED"] },
+            "summary": { "type": "string", "minLength": 1 },
+            "defectUrl": { "type": ["string", "null"], "format": "uri" },
+            "severity": { "type": ["string", "null"] }
+          }
+        },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
